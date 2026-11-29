@@ -1,0 +1,1511 @@
+const { ipcRenderer } = require('electron');
+const dataUtils = require('./data-utils');
+
+const actionGroups = [
+  { key: 'day_one_actions', label: 'Day one' },
+  { key: 'day_two_actions', label: 'Day two' },
+  { key: 'day_three_actions', label: 'Day three' }
+];
+const listSearchFields = ['email', 'proxy', 'proxy_port', 'backup_email'];
+const emailFieldLabels = {
+  id: 'Record ID',
+  tag: 'Tag',
+  email: 'Email',
+  password: 'Password',
+  proxy: 'Proxy IP',
+  proxy_port: 'Proxy port',
+  backup_email: 'Backup email',
+  authontication_code: 'Authentication code',
+  backup_code: 'Backup code',
+  the_last_update_key: 'Last update key',
+  comments: 'Comments',
+  created_at: 'Created at',
+  last_time_edited: 'Last edited'
+};
+const emailDetailFields = [
+  'id',
+  'tag',
+  'email',
+  'password',
+  'proxy',
+  'proxy_port',
+  'backup_email',
+  'authontication_code',
+  'backup_code',
+  'the_last_update_key',
+  'created_at',
+  'last_time_edited',
+  'comments'
+];
+const defaultActions = {
+  day_one_actions: [
+    'Change Language',
+    'Notifications',
+    'Change Profile Photo',
+    'Subscribe to Newsletter',
+    'Open Youtube v2'
+  ],
+  day_two_actions: [
+    'Disable Forwarding',
+    'Delete Filters',
+    'Open Switch Advanced Tool Bar',
+    'Send messages Between Emails',
+    'Confirm 3 Newsletters',
+    'Send 10 Newsletters to spam + Delete',
+    'Delete 10 Newsletters from Inbox',
+    'Open Youtube v2'
+  ],
+  day_three_actions: [
+    'Change Password',
+    'Regenerate Authentication Code',
+    'Disable Backup code',
+    'Send 10 Newsletters to spam + Delete',
+    'Google By Search',
+    'Sign Up with Google account'
+  ]
+};
+
+let appData = {
+  appearance: {
+    mode: 'light',
+    accent: '#4169e1'
+  },
+  actions: {
+    day_one_actions: [],
+    day_two_actions: [],
+    day_three_actions: []
+  },
+  all_sub_lists: []
+};
+let selectedListId = null;
+let activeSection = 'main';
+let editingEmailId = null;
+let draggedAssignedAction = null;
+let emailView = 'excel';
+let showSecrets = false;
+let statusTimer = null;
+const secretFields = new Set(['password', 'authontication_code', 'backup_code']);
+const recordFilterFields = ['email', 'proxy', 'proxy_port', 'backup_email', 'the_last_update_key', 'comments'];
+const expandedListTags = new Set();
+let persistenceReady = false;
+let autosaveTimer = null;
+
+const byId = (id) => document.getElementById(id);
+const makeId = () => {
+  if (globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function') {
+    return globalThis.crypto.randomUUID();
+  }
+  return `email-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+};
+const now = () => {
+  const date = new Date();
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')} ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}:${String(date.getSeconds()).padStart(2, '0')}`;
+};
+
+function setStatus(message, isError) {
+  const status = byId('statusMessage');
+  status.textContent = message;
+  status.classList.toggle('error', Boolean(isError));
+  clearTimeout(statusTimer);
+  if (message) statusTimer = setTimeout(() => { status.textContent = ''; }, isError ? 9000 : 4500);
+}
+byId('statusMessage').addEventListener('click', () => setStatus(''));
+
+function currentList() {
+  return appData.all_sub_lists.find((list) => list.id === selectedListId) || null;
+}
+
+function emailsFor(list) {
+  if (!list.data || typeof list.data !== 'object') list.data = {};
+  if (!Array.isArray(list.data.email_list)) list.data.email_list = [];
+  return list.data.email_list;
+}
+
+function normalizeAssignedActions(actions, library) {
+  return actions.map((item) => {
+    const action = item && typeof item === 'object'
+      ? String(item.action || '').trim()
+      : String(item || '').trim();
+    if (!action) return null;
+
+    const explicitGroup = item && typeof item === 'object' && actionGroups.some(({ key }) => key === item.group)
+      ? item.group
+      : '';
+    const inferredGroup = actionGroups.find(({ key }) => library[key].some((entry) => entry.action === action));
+    return { group: explicitGroup || (inferredGroup && inferredGroup.key) || 'other', action };
+  }).filter(Boolean);
+}
+
+function normalizeData(data) {
+  if (!data || typeof data !== 'object' || !data.actions || typeof data.actions !== 'object' || !Array.isArray(data.all_sub_lists)) {
+    throw new Error('This JSON must contain an actions object and an all_sub_lists array.');
+  }
+
+  const normalizedActions = { ...data.actions };
+  actionGroups.forEach(({ key }) => {
+    if (!Array.isArray(normalizedActions[key])) normalizedActions[key] = [];
+    normalizedActions[key] = normalizedActions[key].map((item, index) => {
+      if (!item || typeof item !== 'object') throw new Error(`Every ${key} entry must be an action object.`);
+      return {
+        ...item,
+        index: index + 1,
+        action: String(item.action || '')
+      };
+    }).filter((item) => item.action.trim());
+  });
+
+  const lists = data.all_sub_lists.map((list) => {
+    if (!list || typeof list !== 'object') throw new Error('Each subscription list must be a JSON object.');
+    if (list.data && Array.isArray(list.data.email_list) && list.data.email_list.some((email) => !email || typeof email !== 'object')) {
+      throw new Error('Each email_list entry must be a JSON object.');
+    }
+    const normalized = {
+      ...list,
+      id: list.id || makeId(),
+      name: String(list.name || 'Untitled list'),
+      tag: String(list.tag || ''),
+      comments: String(list.comments || ''),
+      the_last_update_name: String(list.the_last_update_name || ''),
+      created_date: list.created_date || now(),
+      last_edit_date: list.last_edit_date || now(),
+      read_data: String(list.read_data || ''),
+      row_data: String(list.row_data || ''),
+      excel_file_path: String(list.excel_file_path || ''),
+      actions: normalizeAssignedActions(Array.isArray(list.actions) ? list.actions : [], normalizedActions),
+      data: list.data && typeof list.data === 'object' ? { ...list.data } : { email_list: [] }
+    };
+    normalized.data.email_list = Array.isArray(normalized.data.email_list)
+      ? normalized.data.email_list.map((email) => ({
+        ...email,
+        id: email.id || makeId(),
+        tag: String(email.tag || normalized.tag),
+        email: String(email.email || ''),
+        password: String(email.password || ''),
+        proxy: String(email.proxy || ''),
+        proxy_port: dataUtils.normalizeProxyPort(email.proxy_port),
+        backup_email: dataUtils.normalizeBackupEmail(email.backup_email),
+        authontication_code: dataUtils.normalizeAuthCode(email.authontication_code),
+        backup_code: String(email.backup_code || ''),
+        the_last_update_key: String(email.the_last_update_key || ''),
+        last_time_edited: email.last_time_edited || normalized.last_edit_date,
+        created_at: String(email.created_at || ''),
+        change_history: dataUtils.normalizeEmailChangeHistory(email.change_history),
+        comments: String(email.comments || '')
+      }))
+      : [];
+    return normalized;
+  });
+
+  const ids = new Set();
+  lists.forEach((list) => {
+    if (ids.has(list.id)) list.id = makeId();
+    ids.add(list.id);
+  });
+  return { ...data, appearance: normalizeAppearance(data.appearance), actions: normalizedActions, all_sub_lists: lists };
+}
+
+function normalizeAppearance(appearance) {
+  const value = appearance && typeof appearance === 'object' ? appearance : {};
+  const mode = value.mode === 'dark' ? 'dark' : 'light';
+  const accent = /^#[0-9a-f]{6}$/i.test(String(value.accent || '')) ? value.accent : '#4169e1';
+  return { mode, accent };
+}
+
+function darkenHexColor(hex, amount) {
+  const value = Number.parseInt(hex.slice(1), 16);
+  const red = Math.max(0, (value >> 16) - amount);
+  const green = Math.max(0, ((value >> 8) & 255) - amount);
+  const blue = Math.max(0, (value & 255) - amount);
+  return `#${[red, green, blue].map((channel) => channel.toString(16).padStart(2, '0')).join('')}`;
+}
+
+function applyAppearance() {
+  appData.appearance = normalizeAppearance(appData.appearance);
+  const root = document.documentElement;
+  root.dataset.theme = appData.appearance.mode;
+  root.style.setProperty('--blue', appData.appearance.accent);
+  root.style.setProperty('--blue-dark', darkenHexColor(appData.appearance.accent, 24));
+  byId('themeMode').value = appData.appearance.mode;
+  byId('themeAccent').value = appData.appearance.accent;
+}
+
+function initializeActionLibrary() {
+  if (appData.action_library_initialized) return false;
+  const hasActions = actionGroups.some(({ key }) => appData.actions[key].length > 0);
+  if (!hasActions) {
+    actionGroups.forEach(({ key }) => {
+      appData.actions[key] = defaultActions[key].map((action, index) => ({ index: index + 1, action }));
+    });
+  }
+  appData.action_library_initialized = true;
+  return !hasActions;
+}
+
+function updateListMetadata(list) {
+  list.last_edit_date = now();
+  list.row_data = emailsFor(list).map((email) => [
+    email.email,
+    email.password,
+    email.proxy,
+    email.proxy_port,
+    email.backup_email,
+    email.authontication_code,
+    email.backup_code
+  ].join(';')).join('\n');
+  if (list.row_data) list.row_data += '\n';
+}
+
+function exportData() {
+  return {
+    ...appData,
+    all_sub_lists: appData.all_sub_lists.map(({ id, ...list }) => list)
+  };
+}
+
+function render() {
+  renderStats();
+  renderListNav();
+  renderActionGroups();
+  scheduleAutosave();
+  document.querySelectorAll('[data-app-section]').forEach((button) => {
+    const active = button.dataset.appSection === activeSection;
+    button.classList.toggle('active', active);
+    if (active) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+  });
+  byId('mainView').hidden = activeSection !== 'main';
+  byId('insightsView').hidden = activeSection !== 'insights';
+  byId('settingsView').hidden = activeSection !== 'settings';
+
+  const list = currentList();
+  byId('welcomePanel').hidden = appData.all_sub_lists.length > 0;
+  byId('listWorkspace').hidden = !list;
+  if (activeSection === 'insights') {
+    byId('pageTitle').textContent = 'Insights';
+    byId('pageSubtitle').textContent = 'Summary of your subscription lists.';
+    return;
+  }
+  if (activeSection === 'settings') {
+    byId('pageTitle').textContent = 'Settings';
+    byId('pageSubtitle').textContent = 'Manage your general application settings.';
+    return;
+  }
+  if (!list) {
+    byId('pageTitle').textContent = 'Email subscriptions';
+    byId('pageSubtitle').textContent = 'Create and manage your subscription lists.';
+    return;
+  }
+
+  byId('pageTitle').textContent = list.name;
+  byId('pageSubtitle').textContent = `${list.tag ? `${list.tag} · ` : ''}${emailsFor(list).length} email records`;
+  byId('listName').value = list.name;
+  byId('listTag').value = list.tag;
+  byId('listComments').value = list.comments;
+  byId('lastUpdateName').value = list.the_last_update_name;
+  byId('listDetailsHint').textContent = `Edited ${list.last_edit_date}`;
+  renderEmailTable(list);
+  renderAssignedActions(list);
+}
+
+function setSaveState(text, isError) {
+  const el = byId('saveState');
+  el.textContent = text;
+  el.classList.toggle('error', Boolean(isError));
+}
+
+function scheduleAutosave() {
+  if (!persistenceReady) return;
+  setSaveState('Saving…');
+  clearTimeout(autosaveTimer);
+  autosaveTimer = setTimeout(async () => {
+    try {
+      await ipcRenderer.invoke('data:save-local', JSON.stringify(exportData()));
+      setSaveState(`Saved ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`);
+    } catch (error) {
+      setSaveState('Not saved', true);
+      setStatus(`Could not save local data.json: ${error.message}`, true);
+    }
+  }, 350);
+}
+
+function renderStats() {
+  byId('listStat').textContent = String(appData.all_sub_lists.length);
+  byId('emailStat').textContent = String(appData.all_sub_lists.reduce((count, list) => count + emailsFor(list).length, 0));
+  byId('actionStat').textContent = String(actionGroups.reduce((count, group) => count + appData.actions[group.key].length, 0));
+}
+
+function selectList(list, tag) {
+  activeSection = 'main';
+  byId('newListPanel').hidden = true;
+  selectedListId = list.id;
+  expandedListTags.add(tag);
+  byId('recordFilter').value = '';
+  editingEmailId = null;
+  byId('emailForm').hidden = true;
+  render();
+}
+
+function appendHighlightedText(container, value, searchTerm) {
+  const text = String(value || '');
+  if (!searchTerm) {
+    container.textContent = text;
+    return;
+  }
+  const lowerText = text.toLowerCase();
+  const lowerSearchTerm = searchTerm.toLowerCase();
+  let start = 0;
+  let matchIndex = lowerText.indexOf(lowerSearchTerm, start);
+  while (matchIndex !== -1) {
+    if (matchIndex > start) container.appendChild(document.createTextNode(text.slice(start, matchIndex)));
+    const highlight = document.createElement('mark');
+    highlight.className = 'search-highlight';
+    highlight.textContent = text.slice(matchIndex, matchIndex + searchTerm.length);
+    container.appendChild(highlight);
+    start = matchIndex + searchTerm.length;
+    matchIndex = lowerText.indexOf(lowerSearchTerm, start);
+  }
+  container.appendChild(document.createTextNode(text.slice(start)));
+}
+
+function appendRecordSearchResults(container, list, tag, searchTerm) {
+  if (!searchTerm) return;
+  emailsFor(list).forEach((email) => {
+    const matches = listSearchFields.filter((field) => String(email[field] || '').toLowerCase().includes(searchTerm));
+    if (matches.length === 0) return;
+
+    const result = document.createElement('button');
+    result.type = 'button';
+    result.className = 'list-nav-search-result';
+    result.setAttribute('aria-label', `Open ${list.name}, matching record ${email.email}`);
+    const emailLine = document.createElement('span');
+    emailLine.className = 'list-nav-result-email';
+    appendHighlightedText(emailLine, email.email, searchTerm);
+    result.appendChild(emailLine);
+    matches.filter((field) => field !== 'email').forEach((field) => {
+      const fieldLine = document.createElement('span');
+      fieldLine.className = 'list-nav-result-field';
+      const fieldLabels = { proxy: 'Proxy', proxy_port: 'Proxy port', backup_email: 'Backup email' };
+      fieldLine.appendChild(document.createTextNode(`${fieldLabels[field]}: `));
+      appendHighlightedText(fieldLine, email[field], searchTerm);
+      result.appendChild(fieldLine);
+    });
+    result.addEventListener('click', () => selectList(list, tag));
+    container.appendChild(result);
+  });
+}
+
+function renderListNav() {
+  const nav = byId('listNav');
+  nav.replaceChildren();
+  const searchTerm = byId('listSearch').value.trim().toLowerCase();
+  const groups = new Map();
+  appData.all_sub_lists.forEach((list) => {
+    if (searchTerm) {
+      const listMatches = [list.name, list.tag].some((value) => String(value || '').toLowerCase().includes(searchTerm));
+      const recordMatches = emailsFor(list).some((email) => listSearchFields.some((field) => String(email[field] || '').toLowerCase().includes(searchTerm)));
+      if (!listMatches && !recordMatches) return;
+    }
+    const label = list.tag.trim() || 'Untagged';
+    if (!groups.has(label)) groups.set(label, []);
+    groups.get(label).push(list);
+  });
+  if (groups.size === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'list-nav-empty';
+    empty.textContent = searchTerm ? 'No matching lists or records.' : 'No subscription lists yet.';
+    nav.appendChild(empty);
+    return;
+  }
+  groups.forEach((lists, label) => {
+    const group = document.createElement('div');
+    group.className = 'list-nav-group';
+    const expanded = Boolean(searchTerm) || expandedListTags.has(label);
+    const heading = document.createElement('button');
+    heading.type = 'button';
+    heading.className = 'list-nav-group-toggle';
+    heading.setAttribute('aria-expanded', String(expanded));
+    heading.disabled = Boolean(searchTerm);
+    const tagName = document.createElement('span');
+    tagName.className = 'list-nav-group-label';
+    appendHighlightedText(tagName, label, searchTerm);
+    const count = document.createElement('span');
+    count.className = 'list-count';
+    count.textContent = String(lists.length);
+    const caret = document.createElement('span');
+    caret.className = 'list-nav-caret';
+    caret.textContent = expanded ? '−' : '+';
+    heading.append(tagName, count, caret);
+    heading.addEventListener('click', () => {
+      if (expandedListTags.has(label)) expandedListTags.delete(label);
+      else expandedListTags.add(label);
+      renderListNav();
+    });
+    group.appendChild(heading);
+    if (expanded) lists.forEach((list) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = `list-nav-item${list.id === selectedListId ? ' active' : ''}`;
+      const name = document.createElement('span');
+      name.className = 'list-name';
+      appendHighlightedText(name, list.name, searchTerm);
+      const count = document.createElement('span');
+      count.className = 'list-count';
+      count.textContent = String(emailsFor(list).length);
+      button.append(name, count);
+      button.addEventListener('click', () => selectList(list, label));
+      group.appendChild(button);
+      appendRecordSearchResults(group, list, label, searchTerm);
+    });
+    nav.appendChild(group);
+  });
+}
+
+function renderEmailTable(list) {
+  const container = byId('emailTable');
+  container.replaceChildren();
+  byId('emailHistoryPanel').hidden = true;
+  const emails = emailsFor(list);
+  const searchTerm = byId('listSearch').value.trim().toLowerCase();
+  const filterTerm = byId('recordFilter').value.trim().toLowerCase();
+  const visibleEmails = filterTerm
+    ? emails.filter((email) => recordFilterFields.some((field) => String(email[field] || '').toLowerCase().includes(filterTerm)))
+    : emails;
+  byId('recordCount').textContent = filterTerm
+    ? `${visibleEmails.length} of ${emails.length}`
+    : `${emails.length} record${emails.length === 1 ? '' : 's'}`;
+  byId('toggleSecretsBtn').textContent = showSecrets ? 'Hide secrets' : 'Show secrets';
+  byId('toggleSecretsBtn').setAttribute('aria-pressed', String(showSecrets));
+  const rawDataView = byId('rawDataView');
+  rawDataView.value = dataUtils.formatEmailData(emails, ';');
+  rawDataView.hidden = emailView !== 'raw';
+  container.hidden = emailView !== 'excel';
+  byId('emailDetailView').hidden = emailView !== 'detail';
+  byId('excelViewBtn').classList.toggle('button-primary', emailView === 'excel');
+  byId('rawViewBtn').classList.toggle('button-primary', emailView === 'raw');
+  byId('detailViewBtn').classList.toggle('button-primary', emailView === 'detail');
+  byId('copyExcelBtn').disabled = emails.length === 0;
+  byId('copyRawBtn').disabled = emails.length === 0;
+  byId('exportExcelBtn').disabled = emails.length === 0;
+  byId('updateRecordsBtn').disabled = emails.length === 0;
+  byId('assignProxiesBtn').disabled = emails.length === 0;
+  if (emailView === 'raw') return;
+  if (emailView === 'detail') {
+    renderEmailDetailView(list, searchTerm);
+    return;
+  }
+  if (emails.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'empty-state';
+    empty.textContent = 'No email records in this list yet.';
+    container.appendChild(empty);
+    return;
+  }
+
+  if (visibleEmails.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'empty-state';
+    empty.textContent = 'No records match this filter.';
+    container.appendChild(empty);
+    return;
+  }
+
+  const table = document.createElement('table');
+  const head = document.createElement('thead');
+  const headerRow = document.createElement('tr');
+  const columns = dataUtils.getEmailColumns(emails);
+  [...columns.map(([, label]) => label), 'Actions'].forEach((label) => {
+    const th = document.createElement('th');
+    th.textContent = label;
+    headerRow.appendChild(th);
+  });
+  head.appendChild(headerRow);
+  table.appendChild(head);
+
+  const body = document.createElement('tbody');
+  visibleEmails.forEach((email) => {
+    const row = document.createElement('tr');
+    if (Array.isArray(email.change_history) && email.change_history.length > 0) {
+      row.classList.add('email-record-changed');
+    }
+    columns.forEach(([key, label], index) => {
+      const cell = document.createElement('td');
+      const rawValue = String(email[key] || '');
+      if (index === 0) cell.className = 'email-cell';
+      if (secretFields.has(key) && rawValue && !showSecrets) {
+        cell.textContent = '••••••••';
+        cell.classList.add('cell-secret');
+      } else if (searchTerm && listSearchFields.includes(key)) {
+        appendHighlightedText(cell, rawValue || '—', searchTerm);
+      } else {
+        cell.textContent = rawValue || '—';
+      }
+      if (rawValue) {
+        cell.classList.add('cell-copy');
+        cell.title = `Click to copy ${String(label).toLowerCase()}`;
+        cell.addEventListener('click', () => copyCell(rawValue, String(label)));
+      }
+      row.appendChild(cell);
+    });
+    const actions = document.createElement('td');
+    const actionWrap = document.createElement('div');
+    actionWrap.className = 'row-actions';
+    const edit = document.createElement('button');
+    edit.type = 'button';
+    edit.className = 'button button-quiet icon-btn';
+    edit.textContent = '✎';
+    edit.title = 'Edit record';
+    edit.setAttribute('aria-label', `Edit ${email.email}`);
+    edit.addEventListener('click', () => startEmailEdit(email));
+    const history = document.createElement('button');
+    history.type = 'button';
+    history.className = 'button button-quiet icon-btn';
+    history.textContent = '⟲';
+    history.title = 'Change history';
+    history.setAttribute('aria-label', `Show history for ${email.email}`);
+    history.addEventListener('click', () => showEmailHistory(email));
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'button button-quiet button-danger icon-btn';
+    remove.textContent = '✕';
+    remove.title = 'Delete record';
+    remove.setAttribute('aria-label', `Delete ${email.email}`);
+    remove.addEventListener('click', () => deleteEmail(email.id));
+    actionWrap.append(history, edit, remove);
+    actions.appendChild(actionWrap);
+    row.appendChild(actions);
+    body.appendChild(row);
+  });
+  table.appendChild(body);
+  container.appendChild(table);
+}
+
+function showEmailHistory(email) {
+  const history = Array.isArray(email.change_history) ? email.change_history : [];
+  byId('emailHistoryTitle').textContent = email.email || 'Email record history';
+  byId('emailHistoryCreated').textContent = `Created: ${email.created_at || 'Unknown (not tracked before history was enabled)'}`;
+  const details = byId('emailHistoryDetails');
+  details.replaceChildren();
+  if (history.length === 0) {
+    const empty = document.createElement('p');
+    empty.className = 'panel-hint';
+    empty.textContent = 'No field changes have been tracked yet.';
+    details.appendChild(empty);
+  } else {
+    const table = document.createElement('table');
+    const head = document.createElement('thead');
+    const headerRow = document.createElement('tr');
+    ['Field', 'Previous value', 'New value', 'Changed at'].forEach((label) => {
+      const cell = document.createElement('th');
+      cell.textContent = label;
+      headerRow.appendChild(cell);
+    });
+    head.appendChild(headerRow);
+    table.appendChild(head);
+    const body = document.createElement('tbody');
+    history.map((change, index) => ({ change, index })).reverse().forEach(({ change, index }) => {
+      const row = document.createElement('tr');
+      [
+        emailFieldLabels[change.field] || change.field,
+        change.previous_value,
+        historyNewValue(email, history, index),
+        change.changed_at
+      ].forEach((value) => {
+        const cell = document.createElement('td');
+        cell.textContent = value || '—';
+        row.appendChild(cell);
+      });
+      body.appendChild(row);
+    });
+    table.appendChild(body);
+    details.appendChild(table);
+  }
+  byId('emailHistoryPanel').hidden = false;
+  byId('emailHistoryPanel').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+function historyNewValue(email, history, index) {
+  const change = history[index];
+  if (Object.prototype.hasOwnProperty.call(change, 'new_value')) return String(change.new_value || '');
+  const nextChange = history.slice(index + 1).find((entry) => entry.field === change.field);
+  return String(nextChange ? nextChange.previous_value || '' : email[change.field] || '');
+}
+
+function createEmailDetailLine(parent, lineNumber, marker, field, value, kind, searchTerm) {
+  const line = document.createElement('div');
+  line.className = `email-detail-line${kind ? ` email-detail-line-${kind}` : ''}`;
+  const number = document.createElement('span');
+  number.className = 'email-detail-line-number';
+  number.textContent = String(lineNumber);
+  const markerCell = document.createElement('span');
+  markerCell.className = 'email-detail-line-marker';
+  markerCell.textContent = marker;
+  const code = document.createElement('code');
+  const label = document.createElement('span');
+  label.className = 'email-detail-line-label';
+  label.textContent = `${emailFieldLabels[field] || field}: `;
+  code.appendChild(label);
+  const displayValue = String(value || '') || '—';
+  if (searchTerm && listSearchFields.includes(field)) appendHighlightedText(code, displayValue, searchTerm);
+  else code.appendChild(document.createTextNode(displayValue));
+  line.append(number, markerCell, code);
+  parent.appendChild(line);
+}
+
+function renderEmailDetailView(list, searchTerm) {
+  const container = byId('emailDetailView');
+  container.replaceChildren();
+  const note = document.createElement('div');
+  note.className = 'email-detail-note';
+  note.textContent = 'Read-only record details. Red lines show previous values; green lines show the recorded new values.';
+  container.appendChild(note);
+  const emails = emailsFor(list);
+  if (emails.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'empty-state';
+    empty.textContent = 'No email records in this list yet.';
+    container.appendChild(empty);
+    return;
+  }
+
+  emails.forEach((email) => {
+    const history = Array.isArray(email.change_history) ? email.change_history : [];
+    const record = document.createElement('article');
+    record.className = `email-detail-record${history.length ? ' email-detail-record-changed' : ''}`;
+    const header = document.createElement('div');
+    header.className = 'email-detail-record-header';
+    const title = document.createElement('h3');
+    title.textContent = email.email || 'Email record';
+    const badge = document.createElement('span');
+    badge.className = `email-detail-badge${history.length ? ' email-detail-badge-changed' : ''}`;
+    badge.textContent = history.length
+      ? `${history.length} tracked change${history.length === 1 ? '' : 's'}`
+      : 'No tracked changes';
+    const created = document.createElement('span');
+    created.className = 'email-detail-created';
+    created.textContent = `Created: ${email.created_at || 'Unknown'}`;
+    header.append(title, badge, created);
+
+    const editor = document.createElement('div');
+    editor.className = 'email-detail-editor';
+    editor.setAttribute('role', 'region');
+    editor.setAttribute('aria-label', `Read-only details for ${email.email || 'email record'}`);
+    const currentHeading = document.createElement('div');
+    currentHeading.className = 'email-detail-section-title';
+    currentHeading.textContent = 'Current record';
+    editor.appendChild(currentHeading);
+    let lineNumber = 1;
+    emailDetailFields.forEach((field) => {
+      createEmailDetailLine(editor, lineNumber, ' ', field, email[field], '', searchTerm);
+      lineNumber += 1;
+    });
+
+    const changesHeading = document.createElement('div');
+    changesHeading.className = 'email-detail-section-title';
+    changesHeading.textContent = 'Change history';
+    editor.appendChild(changesHeading);
+    if (history.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'email-detail-no-changes';
+      empty.textContent = 'No field changes have been tracked for this record.';
+      editor.appendChild(empty);
+    } else {
+      history.map((change, index) => ({ change, index })).reverse().forEach(({ change, index }) => {
+        const changeMeta = document.createElement('div');
+        changeMeta.className = 'email-detail-change-meta';
+        changeMeta.textContent = `${emailFieldLabels[change.field] || change.field} · ${change.changed_at || 'Date unknown'}`;
+        editor.appendChild(changeMeta);
+        createEmailDetailLine(editor, lineNumber, '-', change.field, change.previous_value, 'removed', searchTerm);
+        lineNumber += 1;
+        createEmailDetailLine(editor, lineNumber, '+', change.field, historyNewValue(email, history, index), 'added', searchTerm);
+        lineNumber += 1;
+      });
+    }
+    record.append(header, editor);
+    container.appendChild(record);
+  });
+}
+
+function renderActionGroups() {
+  const container = byId('actionGroups');
+  container.replaceChildren();
+  actionGroups.forEach((group) => {
+    const section = document.createElement('section');
+    section.className = 'action-group';
+    const heading = document.createElement('h3');
+    heading.textContent = group.label;
+    const items = document.createElement('div');
+    items.className = 'action-list';
+    appData.actions[group.key].forEach((item, index) => {
+      const row = document.createElement('div');
+      row.className = 'action-item';
+      const text = document.createElement('span');
+      text.textContent = item.action;
+      const edit = document.createElement('button');
+      edit.type = 'button';
+      edit.className = 'action-remove';
+      edit.setAttribute('aria-label', `Edit ${item.action}`);
+      edit.title = 'Edit action';
+      edit.textContent = '✎';
+      edit.addEventListener('click', () => editAction(group.key, index));
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'action-remove';
+      remove.setAttribute('aria-label', `Remove ${item.action}`);
+      remove.title = 'Remove action';
+      remove.textContent = '×';
+      remove.addEventListener('click', () => deleteAction(group.key, index));
+      row.append(text, edit, remove);
+      items.appendChild(row);
+    });
+    const form = document.createElement('form');
+    form.className = 'action-add';
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.maxLength = 160;
+    input.placeholder = 'Add an action';
+    input.setAttribute('aria-label', `New ${group.label} action`);
+    const add = document.createElement('button');
+    add.type = 'submit';
+    add.className = 'button button-quiet';
+    add.textContent = 'Add';
+    form.append(input, add);
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const action = input.value.trim();
+      if (!action) return;
+      appData.actions[group.key].push({ index: appData.actions[group.key].length + 1, action });
+      input.value = '';
+      setStatus(`Added "${action}" to ${group.label.toLowerCase()}.`);
+      render();
+    });
+    section.append(heading, items, form);
+    container.appendChild(section);
+  });
+}
+
+function assignedActionsForGroup(list, groupKey) {
+  return list.actions.filter((item) => item.group === groupKey);
+}
+
+function setAssignedActionsForGroup(list, groupKey, actions) {
+  const otherActions = list.actions.filter((item) => item.group !== groupKey);
+  list.actions = actionGroups.flatMap(({ key }) => (
+    key === groupKey ? actions : otherActions.filter((item) => item.group === key)
+  )).concat(otherActions.filter((item) => !actionGroups.some(({ key }) => key === item.group)));
+}
+
+function renderAssignedActions(list) {
+  const container = byId('assignedActions');
+  container.replaceChildren();
+  const groups = list.actions.some((item) => item.group === 'other')
+    ? [...actionGroups, { key: 'other', label: 'Uncategorized' }]
+    : actionGroups;
+  groups.forEach((group) => {
+    const section = document.createElement('section');
+    section.className = 'assigned-day-group';
+    const heading = document.createElement('h3');
+    heading.textContent = group.label;
+    const sectionContents = [heading];
+    const libraryActions = appData.actions[group.key] || [];
+    if (libraryActions.length > 0) {
+      const select = document.createElement('select');
+      select.className = 'assigned-day-select';
+      select.setAttribute('aria-label', `Add ${group.label} action`);
+      const placeholder = document.createElement('option');
+      placeholder.value = '';
+      placeholder.textContent = `＋ Add ${group.label} action`;
+      select.appendChild(placeholder);
+      libraryActions.forEach((item, index) => {
+        const option = document.createElement('option');
+        option.value = String(index);
+        option.textContent = item.action;
+        option.disabled = list.actions.some((assigned) => assigned.group === group.key && assigned.action === item.action);
+        select.appendChild(option);
+      });
+      select.disabled = !libraryActions.some((item) => (
+        !list.actions.some((assigned) => assigned.group === group.key && assigned.action === item.action)
+      ));
+      select.addEventListener('change', () => {
+        const choice = libraryActions[Number(select.value)];
+        if (choice && !list.actions.some((assigned) => assigned.group === group.key && assigned.action === choice.action)) {
+          list.actions.push({ group: group.key, action: choice.action });
+          updateListMetadata(list);
+        }
+        render();
+      });
+      sectionContents.push(select);
+    }
+
+    const items = document.createElement('div');
+    items.className = 'assigned-day-actions';
+    const groupActions = assignedActionsForGroup(list, group.key);
+    if (groupActions.length === 0) {
+      const empty = document.createElement('span');
+      empty.className = 'muted';
+      empty.textContent = 'No actions assigned.';
+      items.appendChild(empty);
+    }
+    groupActions.forEach((action, index) => {
+      const row = document.createElement('div');
+      row.className = 'assigned-action';
+      row.draggable = true;
+      row.dataset.index = String(index);
+      const handle = document.createElement('span');
+      handle.className = 'drag-handle';
+      handle.textContent = '⠿';
+      const text = document.createElement('span');
+      text.textContent = action.action;
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'action-remove';
+      remove.setAttribute('aria-label', `Remove assigned action ${action.action}`);
+      remove.textContent = '×';
+      remove.addEventListener('click', () => {
+        const remaining = assignedActionsForGroup(list, group.key);
+        remaining.splice(index, 1);
+        setAssignedActionsForGroup(list, group.key, remaining);
+        updateListMetadata(list);
+        render();
+      });
+      row.addEventListener('dragstart', (event) => {
+        draggedAssignedAction = { groupKey: group.key, index };
+        row.classList.add('dragging');
+        event.dataTransfer.effectAllowed = 'move';
+      });
+      row.addEventListener('dragend', () => {
+        row.classList.remove('dragging');
+        draggedAssignedAction = null;
+      });
+      row.addEventListener('dragover', (event) => event.preventDefault());
+      row.addEventListener('drop', (event) => {
+        event.preventDefault();
+        const targetIndex = Number(row.dataset.index);
+        if (!draggedAssignedAction || draggedAssignedAction.groupKey !== group.key || draggedAssignedAction.index === targetIndex) return;
+        const reordered = assignedActionsForGroup(list, group.key);
+        const [moved] = reordered.splice(draggedAssignedAction.index, 1);
+        const insertionIndex = draggedAssignedAction.index < targetIndex ? targetIndex - 1 : targetIndex;
+        reordered.splice(insertionIndex, 0, moved);
+        setAssignedActionsForGroup(list, group.key, reordered);
+        updateListMetadata(list);
+        render();
+      });
+      row.append(handle, text, remove);
+      items.appendChild(row);
+    });
+    sectionContents.push(items);
+    section.append(...sectionContents);
+    container.appendChild(section);
+  });
+}
+
+function startEmailEdit(email) {
+  editingEmailId = email.id;
+  byId('emailFormTitle').textContent = 'Edit email record';
+  byId('emailAddress').value = email.email;
+  byId('emailPassword').value = email.password;
+  byId('emailProxy').value = email.proxy;
+  byId('emailProxyPort').value = email.proxy_port;
+  byId('emailBackup').value = email.backup_email;
+  byId('emailAuth').value = email.authontication_code;
+  byId('emailBackupCode').value = email.backup_code;
+  byId('emailUpdateKey').value = email.the_last_update_key;
+  byId('emailComments').value = email.comments;
+  byId('emailForm').hidden = false;
+  byId('emailAddress').focus();
+}
+
+function resetEmailForm() {
+  editingEmailId = null;
+  byId('emailForm').reset();
+  byId('emailForm').hidden = true;
+  byId('emailFormTitle').textContent = 'New email record';
+}
+
+async function deleteEmail(id) {
+  const list = currentList();
+  const email = emailsFor(list).find((record) => record.id === id);
+  if (!email) return;
+  const confirmed = await askConfirm({
+    title: 'Delete this record?',
+    message: `${email.email} will be removed from this list. This can't be undone.`,
+    confirmLabel: 'Delete record',
+    kind: 'danger',
+    danger: true
+  });
+  if (!confirmed) return;
+  list.data.email_list = emailsFor(list).filter((record) => record.id !== id);
+  updateListMetadata(list);
+  render();
+  setStatus(`Deleted ${email.email}.`);
+}
+
+function reindexActions(key) {
+  appData.actions[key].forEach((item, index) => { item.index = index + 1; });
+}
+
+async function editAction(key, index) {
+  const existing = appData.actions[key][index];
+  const replacement = await askText({
+    title: 'Edit action',
+    message: 'Copies of this action already assigned to your lists are renamed too.',
+    inputLabel: 'Action name',
+    inputValue: existing.action,
+    confirmLabel: 'Save'
+  });
+  if (replacement === null || !replacement.trim()) return;
+  const next = replacement.trim();
+  appData.all_sub_lists.forEach((list) => {
+    list.actions = list.actions.map((action) => (
+      action.group === key && action.action === existing.action ? { ...action, action: next } : action
+    ));
+  });
+  existing.action = next;
+  render();
+  setStatus('Action updated.');
+}
+
+function deleteAction(key, index) {
+  const [removed] = appData.actions[key].splice(index, 1);
+  reindexActions(key);
+  render();
+  setStatus(`Removed "${removed.action}" from the action library. Assigned copies are unchanged.`);
+}
+
+function createList() {
+  activeSection = 'main';
+  render();
+  byId('newListForm').reset();
+  byId('newListPanel').hidden = false;
+  byId('newListName').focus();
+}
+
+function parseProxyList(value) {
+  return String(value || '').split(/[\r\n;]+/).map((proxy) => proxy.trim()).filter(Boolean);
+}
+
+async function createListFromForm(event) {
+  event.preventDefault();
+  const name = byId('newListName').value.trim();
+  const tag = byId('newListTag').value.trim();
+  let emails;
+  try {
+    emails = dataUtils.parseImportedEmails(byId('newListRows').value, byId('importFormat').value, tag);
+  } catch (error) {
+    setStatus(error.message, true);
+    return;
+  }
+
+  const proxies = parseProxyList(byId('proxyList').value);
+  if (proxies.length > 0 && proxies.length < emails.length) {
+    const confirmed = await confirmProxyReuse(proxies.length, emails.length);
+    if (!confirmed) return;
+    for (let index = proxies.length; index < emails.length; index += 1) {
+      proxies.push(proxies[Math.floor(Math.random() * proxies.length)]);
+    }
+  } else if (proxies.length > emails.length && emails.length > 0) {
+    const confirmed = await confirmProxyTrim(proxies.length, emails.length);
+    if (!confirmed) return;
+  }
+  emails.forEach((email, index) => {
+    if (proxies.length > 0) {
+      email.proxy = proxies[index];
+    }
+  });
+
+  const list = {
+    name,
+    tag,
+    comments: byId('newListComments').value.trim(),
+    the_last_update_name: '',
+    created_date: now(),
+    last_edit_date: now(),
+    read_data: '',
+    row_data: '',
+    excel_file_path: '',
+    actions: [],
+    data: { email_list: emails },
+    id: makeId()
+  };
+  appData.all_sub_lists.push(list);
+  selectedListId = list.id;
+  expandedListTags.add(tag || 'Untagged');
+  byId('newListPanel').hidden = true;
+  updateListMetadata(list);
+  render();
+  setStatus(`Created "${name}" with ${emails.length} email record${emails.length === 1 ? '' : 's'}.`);
+}
+
+function applyRecordUpdates(event) {
+  event.preventDefault();
+  const list = currentList();
+  if (!list) return;
+
+  const field = byId('updateField').value;
+  let updates;
+  try {
+    updates = dataUtils.parseImportedEmails(byId('updateRows').value, byId('updateFormat').value, list.tag);
+  } catch (error) {
+    setStatus(error.message, true);
+    return;
+  }
+  if (updates.length === 0) {
+    setStatus('Paste at least one updated row.', true);
+    return;
+  }
+
+  let counts;
+  try {
+    counts = dataUtils.applyEmailUpdates(emailsFor(list), updates, field, now());
+  } catch (error) {
+    setStatus(error.message, true);
+    return;
+  }
+  if (counts.changed > 0) updateListMetadata(list);
+  byId('updateRecordsForm').reset();
+  byId('updateRecordsForm').hidden = true;
+  render();
+  setStatus(
+    `Updated ${counts.changed} record${counts.changed === 1 ? '' : 's'}; ${counts.unchanged} unchanged; ${counts.unmatched} unmatched; ${counts.ambiguous} ambiguous.`,
+    counts.unmatched > 0 || counts.ambiguous > 0
+  );
+}
+
+async function assignProxiesToCurrentList(event) {
+  event.preventDefault();
+  const list = currentList();
+  if (!list) return;
+
+  const emails = emailsFor(list);
+  let proxies = parseProxyList(byId('assignProxiesRows').value);
+  if (proxies.length === 0) {
+    setStatus('Paste at least one proxy IP.', true);
+    return;
+  }
+
+  if (proxies.length < emails.length) {
+    const confirmed = await confirmProxyReuse(proxies.length, emails.length);
+    if (!confirmed) return;
+    const providedProxies = proxies.slice();
+    while (proxies.length < emails.length) {
+      proxies.push(providedProxies[Math.floor(Math.random() * providedProxies.length)]);
+    }
+  } else if (proxies.length > emails.length) {
+    const confirmed = await confirmProxyTrim(proxies.length, emails.length);
+    if (!confirmed) return;
+    proxies = proxies.slice(0, emails.length);
+  }
+
+  const editedAt = now();
+  let changed = 0;
+  emails.forEach((email, index) => {
+    if (email.proxy === proxies[index]) return;
+    dataUtils.appendEmailChangeHistory(email, 'proxy', email.proxy, editedAt, proxies[index]);
+    email.proxy = proxies[index];
+    email.the_last_update_key = 'proxy';
+    email.last_time_edited = editedAt;
+    changed += 1;
+  });
+  if (changed > 0) updateListMetadata(list);
+  byId('assignProxiesForm').reset();
+  byId('assignProxiesForm').hidden = true;
+  render();
+  setStatus(`Proxy assignment complete: ${changed} record${changed === 1 ? '' : 's'} updated, ${emails.length - changed} unchanged.`);
+}
+
+let dialogState = null;
+
+function showDialog(options) {
+  if (dialogState) closeDialog(false);
+  return new Promise((resolve) => {
+    const hasInput = typeof options.inputValue === 'string';
+    const kind = options.kind || 'question';
+    byId('dialogBox').dataset.kind = kind;
+    byId('dialogIcon').textContent = { danger: '!', question: '?', edit: '✎' }[kind] || '?';
+    byId('dialogTitle').textContent = options.title;
+    byId('dialogMessage').textContent = options.message || '';
+    byId('dialogMessage').hidden = !options.message;
+    byId('dialogField').hidden = !hasInput;
+    byId('dialogFieldLabel').textContent = options.inputLabel || '';
+    byId('dialogInput').value = hasInput ? options.inputValue : '';
+    byId('dialogConfirm').textContent = options.confirmLabel || 'Confirm';
+    byId('dialogConfirm').classList.toggle('button-destructive', Boolean(options.danger));
+    byId('dialogCancel').textContent = options.cancelLabel || 'Cancel';
+    dialogState = { resolve, hasInput, returnFocus: document.activeElement };
+    byId('dialogLayer').hidden = false;
+    if (hasInput) {
+      byId('dialogInput').focus();
+      byId('dialogInput').select();
+    } else {
+      // Destructive questions start on Cancel so Enter can't delete by accident.
+      (options.danger ? byId('dialogCancel') : byId('dialogConfirm')).focus();
+    }
+  });
+}
+
+function closeDialog(confirmed) {
+  if (!dialogState) return;
+  const { resolve, hasInput, returnFocus } = dialogState;
+  dialogState = null;
+  const value = byId('dialogInput').value;
+  byId('dialogLayer').hidden = true;
+  if (returnFocus && document.contains(returnFocus) && typeof returnFocus.focus === 'function') returnFocus.focus();
+  resolve(confirmed ? (hasInput ? value : true) : (hasInput ? null : false));
+}
+
+const askConfirm = (options) => showDialog(options);
+const askText = (options) => showDialog({ kind: 'edit', ...options });
+const confirmProxyReuse = (proxyCount, emailCount) => askConfirm({
+  title: 'Not enough proxies',
+  message: `You provided ${proxyCount} proxies for ${emailCount} email records. Randomly reuse proxies for the remaining ${emailCount - proxyCount} records?`,
+  confirmLabel: 'Reuse proxies'
+});
+const confirmProxyTrim = (proxyCount, emailCount) => askConfirm({
+  title: 'More proxies than records',
+  message: `You provided ${proxyCount} proxies for ${emailCount} email records. Use only the first ${emailCount}?`,
+  confirmLabel: `Use first ${emailCount}`
+});
+
+byId('dialogConfirm').addEventListener('click', () => closeDialog(true));
+byId('dialogCancel').addEventListener('click', () => closeDialog(false));
+document.querySelector('.dialog-backdrop').addEventListener('click', () => closeDialog(false));
+byId('dialogInput').addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    closeDialog(true);
+  }
+});
+// Capture phase: while a dialog is open it owns Esc, Tab and shortcuts.
+document.addEventListener('keydown', (event) => {
+  if (!dialogState) return;
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    event.stopPropagation();
+    closeDialog(false);
+  } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+    event.preventDefault();
+    event.stopPropagation();
+  } else if (event.key === 'Tab') {
+    const items = [...byId('dialogBox').querySelectorAll('input, button')].filter((el) => !el.closest('[hidden]') && !el.disabled);
+    const first = items[0];
+    const last = items[items.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+}, true);
+
+function copyCell(value, label) {
+  ipcRenderer.invoke('clipboard:write', value)
+    .then(() => setStatus(`Copied ${label.toLowerCase()} to the clipboard.`))
+    .catch((error) => setStatus(`Could not copy: ${error.message}`, true));
+}
+
+byId('toggleSecretsBtn').addEventListener('click', () => {
+  showSecrets = !showSecrets;
+  const list = currentList();
+  if (list) renderEmailTable(list);
+});
+byId('recordFilter').addEventListener('input', () => {
+  const list = currentList();
+  if (list) renderEmailTable(list);
+});
+
+// Dropdown menus close when clicking elsewhere or choosing an item.
+document.addEventListener('click', (event) => {
+  document.querySelectorAll('details.menu[open]').forEach((menu) => {
+    if (!menu.contains(event.target) || event.target.closest('.menu-item')) menu.removeAttribute('open');
+  });
+});
+
+// Dialogs: forms stay in the DOM, an overlay shows whenever one is visible.
+const modalCloseButtons = {
+  newListPanel: 'cancelNewListBtn',
+  updateRecordsForm: 'cancelUpdateBtn',
+  assignProxiesForm: 'cancelAssignProxiesBtn',
+  emailForm: 'cancelEmailBtn',
+  emailHistoryPanel: 'closeEmailHistoryBtn'
+};
+const openModalId = () => Object.keys(modalCloseButtons).find((id) => !byId(id).hidden) || null;
+const closeOpenModal = () => {
+  const id = openModalId();
+  if (id) byId(modalCloseButtons[id]).click();
+};
+const modalObserver = new MutationObserver(() => { byId('modalOverlay').hidden = !openModalId(); });
+Object.keys(modalCloseButtons).forEach((id) => modalObserver.observe(byId(id), { attributes: true, attributeFilter: ['hidden'] }));
+byId('modalOverlay').addEventListener('click', closeOpenModal);
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') closeOpenModal();
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+    event.preventDefault();
+    byId('listSearch').focus();
+  }
+});
+
+document.querySelectorAll('[data-app-section]').forEach((button) => {
+  button.addEventListener('click', () => {
+    activeSection = button.dataset.appSection;
+    render();
+  });
+});
+byId('themeMode').addEventListener('change', () => {
+  appData.appearance.mode = byId('themeMode').value;
+  applyAppearance();
+  scheduleAutosave();
+  setStatus(`Changed to ${appData.appearance.mode} theme.`);
+});
+byId('themeAccent').addEventListener('input', () => {
+  appData.appearance.accent = byId('themeAccent').value;
+  applyAppearance();
+  scheduleAutosave();
+});
+byId('resetThemeBtn').addEventListener('click', () => {
+  appData.appearance = { mode: 'light', accent: '#4169e1' };
+  applyAppearance();
+  scheduleAutosave();
+  setStatus('Appearance reset to defaults.');
+});
+byId('addListBtn').addEventListener('click', createList);
+byId('welcomeAddBtn').addEventListener('click', createList);
+byId('cancelNewListBtn').addEventListener('click', () => {
+  byId('newListPanel').hidden = true;
+  render();
+});
+byId('newListForm').addEventListener('submit', createListFromForm);
+byId('updateRecordsBtn').addEventListener('click', () => {
+  resetEmailForm();
+  byId('assignProxiesForm').hidden = true;
+  byId('updateRecordsForm').hidden = false;
+  byId('updateRows').focus();
+});
+byId('cancelUpdateBtn').addEventListener('click', () => {
+  byId('updateRecordsForm').reset();
+  byId('updateRecordsForm').hidden = true;
+});
+byId('updateRecordsForm').addEventListener('submit', applyRecordUpdates);
+byId('assignProxiesBtn').addEventListener('click', () => {
+  resetEmailForm();
+  byId('updateRecordsForm').hidden = true;
+  byId('assignProxiesForm').hidden = false;
+  byId('assignProxiesRows').focus();
+});
+byId('cancelAssignProxiesBtn').addEventListener('click', () => {
+  byId('assignProxiesForm').reset();
+  byId('assignProxiesForm').hidden = true;
+});
+byId('assignProxiesForm').addEventListener('submit', assignProxiesToCurrentList);
+byId('updateFormat').addEventListener('change', (event) => {
+  byId('updateRows').placeholder = event.target.value === 'excel'
+    ? 'Paste rows copied from Excel (columns separated by tabs)'
+    : 'email;password;proxy;proxy_port;backup_email;auth_code:...;backup_code';
+});
+byId('importFormat').addEventListener('change', (event) => {
+  byId('newListRows').placeholder = event.target.value === 'excel'
+    ? 'Paste rows copied from Excel (columns separated by tabs)'
+    : 'email;password;proxy;proxy_port;auth_code:...;backup_code';
+});
+byId('listForm').addEventListener('input', (event) => {
+  const list = currentList();
+  if (!list) return;
+  const fields = {
+    listName: 'name',
+    listTag: 'tag',
+    listComments: 'comments',
+    lastUpdateName: 'the_last_update_name'
+  };
+  const field = fields[event.target.id];
+  if (field) {
+    list[field] = event.target.value;
+    list.last_edit_date = now();
+    byId('pageTitle').textContent = list.name || 'Untitled list';
+    byId('pageSubtitle').textContent = `${list.tag ? `${list.tag} · ` : ''}${emailsFor(list).length} email records`;
+    renderListNav();
+    scheduleAutosave();
+  }
+});
+byId('listSearch').addEventListener('input', renderListNav);
+byId('listForm').addEventListener('submit', (event) => {
+  event.preventDefault();
+  const list = currentList();
+  if (!list) return;
+  list.name = byId('listName').value.trim() || 'Untitled list';
+  list.tag = byId('listTag').value.trim();
+  list.comments = byId('listComments').value.trim();
+  list.the_last_update_name = byId('lastUpdateName').value.trim();
+  updateListMetadata(list);
+  render();
+  setStatus(`Saved details for "${list.name}".`);
+});
+byId('deleteListBtn').addEventListener('click', async () => {
+  const list = currentList();
+  if (!list) return;
+  const count = emailsFor(list).length;
+  const confirmed = await askConfirm({
+    title: 'Delete this list?',
+    message: `"${list.name}" and its ${count} email record${count === 1 ? '' : 's'} will be permanently removed.`,
+    confirmLabel: 'Delete list',
+    kind: 'danger',
+    danger: true
+  });
+  if (!confirmed) return;
+  appData.all_sub_lists = appData.all_sub_lists.filter((item) => item.id !== list.id);
+  selectedListId = appData.all_sub_lists.length ? appData.all_sub_lists[0].id : null;
+  resetEmailForm();
+  render();
+  setStatus(`Deleted "${list.name}".`);
+});
+byId('addEmailBtn').addEventListener('click', () => {
+  editingEmailId = null;
+  byId('emailForm').reset();
+  byId('emailFormTitle').textContent = 'New email record';
+  byId('emailForm').hidden = false;
+  byId('emailAddress').focus();
+});
+byId('cancelEmailBtn').addEventListener('click', resetEmailForm);
+byId('closeEmailHistoryBtn').addEventListener('click', () => {
+  byId('emailHistoryPanel').hidden = true;
+});
+byId('emailForm').addEventListener('submit', (event) => {
+  event.preventDefault();
+  const list = currentList();
+  if (!list) return;
+  const edited = emailsFor(list).find((email) => email.id === editingEmailId);
+  const editedAt = now();
+  const record = {
+    ...(edited || {}),
+    id: edited ? edited.id : makeId(),
+    tag: list.tag,
+    email: byId('emailAddress').value.trim(),
+    password: byId('emailPassword').value,
+    proxy: byId('emailProxy').value.trim(),
+    proxy_port: dataUtils.normalizeProxyPort(byId('emailProxyPort').value),
+    backup_email: dataUtils.normalizeBackupEmail(byId('emailBackup').value),
+    authontication_code: dataUtils.normalizeAuthCode(byId('emailAuth').value),
+    backup_code: byId('emailBackupCode').value,
+    the_last_update_key: byId('emailUpdateKey').value.trim(),
+    last_time_edited: editedAt,
+    created_at: edited ? String(edited.created_at || '') : editedAt,
+    change_history: edited ? dataUtils.normalizeEmailChangeHistory(edited.change_history) : [],
+    comments: byId('emailComments').value.trim()
+  };
+  if (edited) {
+    ['password', 'proxy', 'proxy_port', 'backup_email', 'authontication_code', 'backup_code'].forEach((field) => {
+      const previousValue = String(edited[field] || '');
+      if (previousValue !== record[field]) {
+        dataUtils.appendEmailChangeHistory(record, field, previousValue, editedAt, record[field]);
+      }
+    });
+    Object.assign(edited, record);
+  } else {
+    emailsFor(list).push(record);
+  }
+  updateListMetadata(list);
+  resetEmailForm();
+  render();
+  setStatus(`${edited ? 'Updated' : 'Added'} ${record.email}.`);
+});
+byId('excelViewBtn').addEventListener('click', () => {
+  emailView = 'excel';
+  render();
+});
+byId('rawViewBtn').addEventListener('click', () => {
+  emailView = 'raw';
+  render();
+});
+byId('detailViewBtn').addEventListener('click', () => {
+  emailView = 'detail';
+  render();
+});
+byId('copyExcelBtn').addEventListener('click', async () => {
+  const list = currentList();
+  if (!list) return;
+  try {
+    await ipcRenderer.invoke('clipboard:write', dataUtils.formatEmailData(emailsFor(list), '\t'));
+    setStatus('Copied Excel-formatted data to the clipboard.');
+  } catch (error) {
+    setStatus(`Could not copy data: ${error.message}`, true);
+  }
+});
+byId('copyRawBtn').addEventListener('click', async () => {
+  const list = currentList();
+  if (!list) return;
+  try {
+    await ipcRenderer.invoke('clipboard:write', dataUtils.formatRawCopyData(emailsFor(list)));
+    setStatus('Copied raw data to the clipboard.');
+  } catch (error) {
+    setStatus(`Could not copy data: ${error.message}`, true);
+  }
+});
+byId('exportExcelBtn').addEventListener('click', async () => {
+  const list = currentList();
+  if (!list) return;
+  try {
+    const response = await ipcRenderer.invoke('data:export-excel', {
+      name: list.name,
+      tag: list.tag,
+      email_list: emailsFor(list)
+    });
+    if (!response.canceled) setStatus(`Downloaded Excel file to ${response.filePath}.`);
+  } catch (error) {
+    setStatus(`Could not create Excel file: ${error.message}`, true);
+  }
+});
+byId('saveBtn').addEventListener('click', async () => {
+  try {
+    const response = await ipcRenderer.invoke('data:save', JSON.stringify(exportData()));
+    if (!response.canceled) setStatus(`Saved subscription data to ${response.filePath}.`);
+  } catch (error) {
+    setStatus(`Could not save JSON: ${error.message}`, true);
+  }
+});
+byId('loadBtn').addEventListener('click', async () => {
+  try {
+    if (appData.all_sub_lists.length > 0) {
+      const confirmed = await askConfirm({
+        title: 'Replace current data?',
+        message: 'Importing a file replaces all lists currently in the app, and the autosaved data.json is overwritten. Export a backup first if you need one.',
+        confirmLabel: 'Choose file…',
+        kind: 'danger',
+        danger: true
+      });
+      if (!confirmed) return;
+    }
+    const response = await ipcRenderer.invoke('data:open');
+    if (response.canceled) return;
+    appData = normalizeData(JSON.parse(response.content));
+    const seededActions = initializeActionLibrary();
+    applyAppearance();
+    activeSection = 'main';
+    persistenceReady = true;
+    byId('newListPanel').hidden = true;
+    selectedListId = appData.all_sub_lists.length ? appData.all_sub_lists[0].id : null;
+    resetEmailForm();
+    render();
+    setStatus(seededActions ? `Opened ${response.filePath} and loaded the default action library.` : `Opened ${response.filePath}.`);
+  } catch (error) {
+    setStatus(`Could not open JSON: ${error.message}`, true);
+  }
+});
+
+async function initialize() {
+  try {
+    const response = await ipcRenderer.invoke('data:load-local');
+    if (response.found) appData = normalizeData(JSON.parse(response.content));
+    applyAppearance();
+    const seededActions = initializeActionLibrary();
+    persistenceReady = true;
+    selectedListId = appData.all_sub_lists.length ? appData.all_sub_lists[0].id : null;
+    render();
+    if (seededActions) setStatus('Loaded the default action library.');
+    else if (response.found) setStatus('Loaded local data.json.');
+  } catch (error) {
+    applyAppearance();
+    render();
+    setStatus(`Could not load local data.json: ${error.message}. Changes will not be autosaved.`, true);
+  }
+}
+
+initialize();

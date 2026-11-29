@@ -1,0 +1,628 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#e8edfb">
+  <title>Email Sub Manager</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: Inter, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+      font-synthesis: none;
+      text-rendering: optimizeLegibility;
+      --blue: #4169e1;
+      --blue-dark: #3154c8;
+      --app-bg: #e8edfb;
+      --text: #141a2e;
+      --text-secondary: #3b4562;
+      --muted: #66728f;
+      --line: rgba(44, 60, 120, .12);
+      --glass-border: rgba(255, 255, 255, .72);
+      --surface: rgba(255, 255, 255, .55);
+      --surface-solid: #f6f8ff;
+      --surface-soft: rgba(255, 255, 255, .42);
+      --surface-hover: rgba(255, 255, 255, .72);
+      --sidebar-bg: rgba(255, 255, 255, .46);
+      --input-bg: rgba(255, 255, 255, .74);
+      --input-text: #1a2140;
+      --active-bg: color-mix(in srgb, var(--blue) 14%, transparent);
+      --active-text: color-mix(in srgb, var(--blue-dark) 80%, #0b1230);
+      --shadow: 0 8px 30px rgba(52, 70, 140, .13);
+      --danger: #cf2f45;
+      --ok: #1b7f55;
+      --changed-bg: rgba(229, 72, 77, .11);
+      --changed-edge: #e5484d;
+      --diff-del-bg: rgba(229, 72, 77, .14);
+      --diff-del-edge: #d9363e;
+      --diff-add-bg: rgba(31, 164, 98, .16);
+      --diff-add-edge: #1f9d5f;
+      --blob-a: color-mix(in srgb, var(--blue) 62%, transparent);
+      --blob-b: rgba(167, 112, 255, .42);
+      --blob-c: rgba(34, 197, 190, .36);
+      --blob-d: rgba(255, 140, 190, .32);
+      color: var(--text);
+      background: var(--app-bg);
+    }
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --app-bg: #090d1b;
+      --text: #e9eefc;
+      --text-secondary: #c3cbe4;
+      --muted: #8d97b8;
+      --line: rgba(160, 178, 255, .13);
+      --glass-border: rgba(190, 205, 255, .16);
+      --surface: rgba(24, 31, 58, .56);
+      --surface-solid: #151c36;
+      --surface-soft: rgba(34, 43, 78, .5);
+      --surface-hover: rgba(48, 60, 104, .6);
+      --sidebar-bg: rgba(14, 19, 40, .55);
+      --input-bg: rgba(9, 13, 30, .55);
+      --input-text: #e9eefc;
+      --active-bg: color-mix(in srgb, var(--blue) 24%, transparent);
+      --active-text: color-mix(in srgb, var(--blue) 45%, #fff);
+      --shadow: 0 10px 34px rgba(0, 0, 0, .38);
+      --danger: #ff8793;
+      --ok: #62d9a2;
+      --changed-bg: rgba(255, 99, 110, .13);
+      --changed-edge: #ff6370;
+      --diff-del-bg: rgba(255, 99, 110, .16);
+      --diff-del-edge: #ff6370;
+      --diff-add-bg: rgba(63, 200, 130, .16);
+      --diff-add-edge: #3fc882;
+      --blob-a: color-mix(in srgb, var(--blue) 55%, transparent);
+      --blob-b: rgba(139, 92, 246, .38);
+      --blob-c: rgba(20, 160, 170, .26);
+      --blob-d: rgba(219, 80, 150, .2);
+    }
+
+    * { box-sizing: border-box; }
+    body { position: relative; margin: 0; min-width: 760px; height: 100vh; overflow: hidden; color: var(--text); background: var(--app-bg); }
+    /* Blurred color wash behind the whole app */
+    body::before { content: ""; position: fixed; inset: -12%; z-index: 0; pointer-events: none; filter: blur(48px);
+      background:
+        radial-gradient(42% 46% at 14% 16%, var(--blob-a), transparent 70%),
+        radial-gradient(36% 42% at 88% 10%, var(--blob-b), transparent 70%),
+        radial-gradient(46% 50% at 82% 94%, var(--blob-c), transparent 70%),
+        radial-gradient(34% 38% at 16% 90%, var(--blob-d), transparent 70%); }
+    button, input, select, textarea { font: inherit; }
+    button { cursor: pointer; }
+    button:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+    ::-webkit-scrollbar { width: 10px; height: 10px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 38%, transparent); background-clip: content-box; border: 2px solid transparent; border-radius: 999px; }
+    ::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--muted) 62%, transparent); background-clip: content-box; }
+    ::-webkit-scrollbar-corner { background: transparent; }
+    .button, .section-nav-item, .list-nav-item, .list-nav-group-toggle, .list-search, .field input, .field select, .field textarea { transition: background-color .15s ease, border-color .15s ease, box-shadow .15s ease, color .15s ease; }
+
+    .app-shell { position: relative; z-index: 1; display: grid; grid-template-columns: 260px minmax(0, 1fr); height: 100vh; min-height: 0; overflow: hidden; }
+    .sidebar { display: flex; flex-direction: column; height: 100vh; min-height: 0; overflow-y: auto; padding: 26px 16px; background: var(--sidebar-bg); backdrop-filter: blur(28px) saturate(170%); -webkit-backdrop-filter: blur(28px) saturate(170%); border-right: 1px solid var(--glass-border); }
+    .brand { display: flex; align-items: center; gap: 12px; margin: 0 8px 28px; font-size: 16px; font-weight: 700; letter-spacing: -.01em; }
+    .brand-mark { display: grid; place-items: center; width: 38px; height: 38px; color: #fff; background: linear-gradient(140deg, color-mix(in srgb, var(--blue) 70%, #fff), var(--blue-dark)); border-radius: 12px; box-shadow: 0 6px 16px color-mix(in srgb, var(--blue) 42%, transparent), inset 0 1px 0 rgba(255, 255, 255, .35); }
+    .side-label, .eyebrow { color: var(--muted); font-size: 12px; font-weight: 650; }
+    .side-label { margin: 0 10px 10px; }
+    .section-nav { display: grid; gap: 4px; margin-bottom: 22px; }
+    .section-nav-item { width: 100%; padding: 10px 12px; color: var(--text-secondary); text-align: left; font-weight: 600; background: transparent; border: 1px solid transparent; border-radius: 10px; }
+    .section-nav-item:hover { color: var(--active-text); background: var(--surface-hover); }
+    .section-nav-item.active { color: var(--active-text); background: var(--active-bg); border-color: color-mix(in srgb, var(--blue) 24%, transparent); }
+    .list-search { width: 100%; min-height: 38px; margin: 0 0 12px; padding: 8px 12px; color: var(--input-text); background: var(--input-bg); border: 1px solid var(--glass-border); border-radius: 10px; outline: none; font-size: 12px; }
+    .list-search::placeholder, .field input::placeholder, .field textarea::placeholder { color: var(--muted); opacity: .8; }
+    .list-search:focus { border-color: var(--blue); box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 20%, transparent); }
+    .list-nav { display: grid; flex: 1; align-content: start; gap: 4px; min-height: 0; overflow-y: auto; }
+    .list-nav-group { display: grid; gap: 4px; margin-bottom: 7px; }
+    .list-nav-group-toggle { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 10px; color: var(--muted); text-align: left; background: transparent; border: 0; border-radius: 9px; }
+    .list-nav-group-toggle:hover { color: var(--active-text); background: var(--surface-hover); }
+    .list-nav-group-label { flex: 1; overflow: hidden; font-size: 12px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+    .list-nav-caret { font-size: 12px; }
+    .list-nav-empty { padding: 10px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+    .list-nav-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 12px; color: var(--text-secondary); text-align: left; background: transparent; border: 1px solid transparent; border-radius: 10px; }
+    .list-nav-item:hover { color: var(--active-text); background: var(--surface-hover); }
+    .list-nav-item.active { color: var(--active-text); font-weight: 600; background: var(--active-bg); border-color: color-mix(in srgb, var(--blue) 24%, transparent); }
+    .list-nav-item .list-name { overflow: hidden; flex: 1; text-overflow: ellipsis; white-space: nowrap; }
+    .list-count { min-width: 22px; padding: 1px 7px; color: var(--muted); background: var(--surface-soft); border-radius: 999px; font-size: 11px; font-weight: 600; text-align: center; }
+    .list-nav-search-result { display: block; width: calc(100% - 12px); margin-left: 12px; padding: 6px 8px; color: var(--text-secondary); text-align: left; background: var(--surface-soft); border: 0; border-left: 2px solid var(--blue); border-radius: 0 8px 8px 0; font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+    .list-nav-search-result:hover { background: var(--active-bg); }
+    .list-nav-result-email, .list-nav-result-field { display: block; }
+    .search-highlight { padding: 0 2px; color: #4a3200; background: #ffd965; border-radius: 3px; }
+    .sidebar-bottom { margin-top: auto; padding-top: 18px; border-top: 1px solid var(--line); }
+
+    .main { display: flex; flex-direction: column; height: 100vh; min-width: 0; min-height: 0; overflow: hidden; padding: 28px clamp(18px, 2vw, 32px) 40px; }
+    .topbar { display: flex; width: 100%; flex: 0 0 auto; align-items: center; justify-content: space-between; gap: 18px; margin: 0 0 26px; }
+    .page-title { margin: 0; font-size: 26px; font-weight: 720; letter-spacing: -.03em; }
+    .page-subtitle { margin: 6px 0 0; color: var(--muted); font-size: 14px; }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 9px; }
+
+    .button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 38px; padding: 8px 14px; color: var(--text-secondary); background: var(--surface); border: 1px solid var(--glass-border); border-radius: 10px; font-size: 13px; font-weight: 600; box-shadow: 0 1px 2px rgba(30, 45, 100, .06); }
+    .button:hover { color: var(--text); background: var(--surface-hover); border-color: color-mix(in srgb, var(--blue) 55%, transparent); }
+    .button:active { transform: translateY(1px); }
+    .button-primary { color: #fff; background: linear-gradient(180deg, color-mix(in srgb, var(--blue) 86%, #fff), var(--blue-dark)); border-color: color-mix(in srgb, var(--blue-dark) 80%, transparent); box-shadow: 0 4px 14px color-mix(in srgb, var(--blue) 34%, transparent), inset 0 1px 0 rgba(255, 255, 255, .28); }
+    .button-primary:hover { color: #fff; background: linear-gradient(180deg, color-mix(in srgb, var(--blue) 92%, #fff), var(--blue-dark)); border-color: var(--blue-dark); filter: brightness(1.06); }
+    .button-quiet { min-height: 32px; padding: 5px 10px; font-size: 12px; border-radius: 9px; }
+    .button-danger { color: var(--danger); }
+    .button-danger:hover { color: var(--danger); border-color: var(--danger); }
+
+    .content { display: flex; flex: 1; flex-direction: column; width: 100%; min-height: 0; overflow: hidden; margin: 0; }
+    #mainView { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: hidden; }
+    #insightsView, #settingsView { flex: 1; min-height: 0; overflow-y: auto; }
+    #listWorkspace { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+    #listWorkspace > section.panel { flex: 0 0 auto; }
+    .panel.list-details-panel { padding: 14px 18px; }
+    .list-details-panel .panel-heading { margin-bottom: 10px; }
+    .list-details-actions { display: flex; align-items: center; gap: 8px; }
+    .form-grid.list-details-form-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; align-items: end; }
+    .list-details-form-grid .field label { margin-bottom: 4px; }
+    #listComments { height: 38px; min-height: 38px; resize: vertical; }
+    .list-workspace-grid { display: grid; flex: 1; grid-template-columns: minmax(0, 1fr) minmax(270px, 320px); align-items: stretch; gap: 16px; min-height: 0; overflow: hidden; }
+    .list-workspace-grid > .panel { display: flex; height: 100%; min-width: 0; min-height: 0; flex-direction: column; overflow: hidden; margin-bottom: 0; }
+    #assignedActionsPanel { height: 50%; align-self: start; }
+    #emailTable { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--line); border-radius: 12px; }
+    #rawDataView { flex: 1; min-height: 0; resize: none; overflow: auto; }
+    #emailDetailView { display: flex; flex: 1; min-height: 0; flex-direction: column; gap: 12px; overflow: auto; }
+    #emailHistoryPanel, #updateRecordsForm, #assignProxiesForm, #emailForm { flex: 0 1 55%; min-height: 0; overflow-y: auto; }
+
+    .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-bottom: 20px; }
+    .stat-card, .panel { background: var(--surface); border: 1px solid var(--glass-border); border-radius: 16px; box-shadow: var(--shadow); backdrop-filter: blur(22px) saturate(160%); -webkit-backdrop-filter: blur(22px) saturate(160%); }
+    .panel .panel { background: var(--surface-soft); border-color: var(--line); border-radius: 12px; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
+    .stat-card { padding: 18px 20px; }
+    .stat-value { display: block; margin-top: 8px; font-size: 28px; font-weight: 720; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+    .panel { margin-bottom: 16px; padding: 20px; }
+    .panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+    .panel-heading h2 { margin: 0; font-size: 16px; font-weight: 680; letter-spacing: -.01em; }
+    .panel-hint { margin: 5px 0 0; color: var(--muted); font-size: 12px; }
+    .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+    .field { min-width: 0; }
+    .field-full { grid-column: 1 / -1; }
+    .field label { display: block; margin-bottom: 6px; color: var(--text-secondary); font-size: 12px; font-weight: 600; }
+    .field input, .field select, .field textarea { width: 100%; min-height: 38px; padding: 9px 12px; color: var(--input-text); background: var(--input-bg); border: 1px solid var(--glass-border); border-radius: 10px; outline: none; }
+    .field textarea { min-height: 72px; resize: vertical; }
+    .field input:focus, .field select:focus, .field textarea:focus { border-color: var(--blue); box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 20%, transparent); }
+    .panel-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 15px; }
+    .empty-state { padding: 40px 20px; color: var(--muted); text-align: center; }
+    .empty-state strong { display: block; margin-bottom: 6px; color: var(--text); font-size: 16px; }
+    .table-wrap { overflow-x: auto; }
+    .table-wrap th, .table-wrap td { white-space: nowrap; }
+    .data-view-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+    .raw-data-view { width: 100%; min-height: 180px; padding: 12px; color: var(--input-text); background: var(--input-bg); border: 1px solid var(--line); border-radius: 12px; font: 12px/1.55 "Cascadia Mono", Consolas, monospace; }
+    .import-help { margin: 6px 0 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
+
+    table { width: 100%; border-collapse: collapse; }
+    th { position: sticky; top: 0; z-index: 1; padding: 10px 12px; color: var(--muted); background: var(--surface-solid); font-size: 11px; font-weight: 650; text-align: left; }
+    td { padding: 11px 12px; color: var(--text-secondary); border-top: 1px solid var(--line); font-size: 12px; }
+    tbody tr:hover td { background: var(--surface-hover); }
+    .email-record-changed td { background: var(--changed-bg); }
+    .email-record-changed td:first-child { border-left: 3px solid var(--changed-edge); }
+    .email-cell { max-width: 210px; overflow: hidden; color: var(--text); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+    .row-actions { display: flex; gap: 5px; }
+
+    .action-groups { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+    .action-group { padding: 14px; background: var(--surface-soft); border: 1px solid var(--line); border-radius: 12px; }
+    .action-group h3 { margin: 0 0 10px; font-size: 13px; }
+    .action-add { display: flex; gap: 6px; margin-top: 10px; }
+    .action-add input { min-width: 0; flex: 1; padding: 7px 9px; color: var(--input-text); background: var(--input-bg); border: 1px solid var(--glass-border); border-radius: 9px; font-size: 11px; outline: none; }
+    .action-add input:focus { border-color: var(--blue); }
+    .action-list { display: grid; gap: 6px; min-height: 10px; }
+    .action-item { display: flex; align-items: flex-start; gap: 7px; padding: 8px 10px; color: var(--text-secondary); background: var(--surface); border: 1px solid var(--line); border-radius: 9px; font-size: 11px; }
+    .action-item span { flex: 1; }
+    .action-remove { padding: 0 3px; color: var(--muted); background: transparent; border: 0; border-radius: 4px; font-size: 15px; line-height: 1; }
+    .action-remove:hover { color: var(--danger); }
+    .settings-section { margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--line); }
+    .assigned-list { display: flex; flex: 1; min-height: 0; flex-direction: column; gap: 9px; overflow-y: auto; }
+    .assigned-day-group { display: grid; flex: 0 0 auto; gap: 7px; padding: 10px; background: var(--surface-soft); border: 1px solid var(--line); border-radius: 12px; }
+    .assigned-day-group h3 { margin: 0; font-size: 12px; }
+    .assigned-day-select { width: 100%; min-height: 32px; padding: 6px 8px; color: var(--input-text); background: var(--input-bg); border: 1px solid var(--glass-border); border-radius: 9px; }
+    .assigned-day-actions { display: grid; gap: 6px; min-height: 10px; }
+    .assigned-action { display: flex; min-width: 0; align-items: center; gap: 10px; padding: 9px 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 9px; font-size: 12px; }
+
+    .email-detail-record { flex: 0 0 auto; min-width: 0; overflow: hidden; background: var(--surface-soft); border: 1px solid var(--line); border-radius: 12px; }
+    .email-detail-record-changed { border-left: 3px solid var(--changed-edge); }
+    .email-detail-record-header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; background: var(--surface-soft); border-bottom: 1px solid var(--line); }
+    .email-detail-record-header h3 { min-width: 0; margin: 0; color: var(--text); font-size: 13px; overflow-wrap: anywhere; }
+    .email-detail-badge { padding: 3px 8px; color: var(--text-secondary); background: var(--line); border-radius: 999px; font-size: 10px; font-weight: 700; }
+    .email-detail-badge-changed { color: var(--danger); background: var(--changed-bg); }
+    .email-detail-created { margin-left: auto; color: var(--muted); font-size: 11px; }
+    .email-detail-note { flex: 0 0 auto; padding: 8px 10px; color: var(--text-secondary); background: var(--surface-soft); border: 1px solid var(--line); border-radius: 9px; font-size: 11px; }
+    .email-detail-editor { overflow: auto; background: transparent; color: var(--text); font: 12px/1.55 "Cascadia Mono", Consolas, "Courier New", monospace; }
+    .email-detail-section-title { padding: 6px 10px; color: var(--text-secondary); background: var(--surface-soft); border-bottom: 1px solid var(--line); font: 600 11px/1.4 system-ui, sans-serif; }
+    .email-detail-line { display: grid; grid-template-columns: 38px 20px minmax(0, 1fr); min-height: 24px; padding: 2px 8px 2px 0; border-left: 3px solid transparent; }
+    .email-detail-line-number { padding-right: 7px; color: var(--muted); text-align: right; user-select: none; }
+    .email-detail-line-marker { color: var(--muted); text-align: center; user-select: none; }
+    .email-detail-line code { min-width: 0; color: inherit; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .email-detail-line-label { color: var(--text-secondary); }
+    .email-detail-line-removed { background: var(--diff-del-bg); border-left-color: var(--diff-del-edge); }
+    .email-detail-line-removed .email-detail-line-marker { color: var(--diff-del-edge); }
+    .email-detail-line-added { background: var(--diff-add-bg); border-left-color: var(--diff-add-edge); }
+    .email-detail-line-added .email-detail-line-marker { color: var(--diff-add-edge); }
+    .email-detail-change-meta { padding: 5px 10px; color: var(--muted); background: var(--surface-soft); border-top: 1px solid var(--line); font: 11px/1.4 system-ui, sans-serif; }
+    .email-detail-no-changes { padding: 8px 12px; color: var(--muted); font: 11px/1.5 system-ui, sans-serif; }
+
+    .appearance-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; max-width: 720px; }
+    .appearance-control { display: grid; gap: 6px; }
+    .appearance-control label { color: var(--text-secondary); font-size: 12px; font-weight: 600; }
+    .appearance-control select { min-height: 38px; padding: 8px 12px; color: var(--input-text); background: var(--input-bg); border: 1px solid var(--glass-border); border-radius: 10px; outline: none; }
+    .appearance-color-row { display: flex; align-items: center; gap: 10px; }
+    .appearance-control input[type="color"] { width: 48px; height: 38px; padding: 3px; background: var(--input-bg); border: 1px solid var(--glass-border); border-radius: 10px; cursor: pointer; }
+    .appearance-help { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
+    .assigned-action[draggable="true"] { cursor: grab; }
+    .assigned-action.dragging { opacity: .4; }
+    .drag-handle { color: var(--muted); }
+    .assigned-action span:nth-child(2) { min-width: 0; flex: 1; overflow-wrap: anywhere; white-space: normal; }
+    .muted { color: var(--muted); }
+    .status { min-height: 20px; margin-top: 10px; color: var(--ok); font-size: 12px; font-weight: 500; }
+    .status.error { color: var(--danger); }
+    .schema-note { color: var(--muted); font-size: 11px; line-height: 1.5; }
+    [hidden] { display: none !important; }
+
+    /* ---- structure additions ---- */
+    .button:disabled { opacity: .5; cursor: not-allowed; }
+    .side-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 10px 10px; }
+    .side-head .side-label { margin: 0; }
+    .save-state { align-self: center; padding: 5px 12px; color: var(--muted); background: var(--surface-soft); border: 1px solid var(--line); border-radius: 999px; font-size: 12px; font-weight: 600; }
+    .save-state.error { color: var(--danger); border-color: var(--danger); }
+    #listWorkspace > details.panel { flex: 0 0 auto; }
+    .list-details-panel summary { display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 650; list-style: none; cursor: pointer; }
+    .list-details-panel summary::-webkit-details-marker { display: none; }
+    .list-details-panel summary::before { content: "▸"; color: var(--muted); transition: transform .15s ease; }
+    .list-details-panel[open] summary::before { transform: rotate(90deg); }
+    .details-hint { margin-left: auto; color: var(--muted); font-size: 12px; font-weight: 500; }
+    .list-details-body { margin-top: 14px; }
+    .panel-actions .button-danger { margin-right: auto; }
+    .records-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 12px; }
+    .records-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+    .record-filter { flex: 1 1 170px; max-width: 280px; min-height: 34px; padding: 6px 12px; color: var(--input-text); background: var(--input-bg); border: 1px solid var(--glass-border); border-radius: 10px; outline: none; font-size: 12px; }
+    .record-filter:focus { border-color: var(--blue); box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 20%, transparent); }
+    .record-count { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .segmented { display: inline-flex; gap: 2px; padding: 3px; background: var(--surface-soft); border: 1px solid var(--line); border-radius: 12px; }
+    .segmented .button { min-height: 28px; color: var(--muted); background: transparent; border-color: transparent; box-shadow: none; }
+    .segmented .button:hover { color: var(--text); background: var(--surface-hover); border-color: transparent; }
+    .segmented .button.button-primary { color: var(--active-text); background: var(--surface-solid); border-color: var(--glass-border); box-shadow: 0 1px 4px rgba(30, 45, 100, .16); filter: none; }
+    .menu { position: relative; }
+    .menu > summary { list-style: none; user-select: none; }
+    .menu > summary::-webkit-details-marker { display: none; }
+    .menu > summary::after { content: "▾"; font-size: 10px; opacity: .7; }
+    .menu[open] > summary { border-color: var(--blue); }
+    .menu-list { position: absolute; top: calc(100% + 6px); right: 0; z-index: 20; display: grid; gap: 2px; min-width: 220px; padding: 6px; background: var(--surface-solid); border: 1px solid var(--glass-border); border-radius: 12px; box-shadow: var(--shadow); }
+    .menu-item { width: 100%; padding: 8px 10px; color: var(--text-secondary); text-align: left; background: transparent; border: 0; border-radius: 8px; font-size: 12px; font-weight: 500; }
+    .menu-item:hover:not(:disabled) { color: var(--active-text); background: var(--active-bg); }
+    .menu-item:disabled { opacity: .45; cursor: not-allowed; }
+    .icon-btn { min-width: 30px; padding: 5px 8px; font-size: 13px; }
+    .cell-copy { cursor: copy; }
+    .cell-copy:hover { color: var(--active-text); }
+    .cell-secret { color: var(--muted); letter-spacing: .1em; }
+    .modal-overlay { position: fixed; inset: 0; z-index: 40; background: rgba(8, 12, 32, .4); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+    .modal { position: fixed; inset: 0; z-index: 50; width: min(640px, 92vw); height: fit-content; max-height: 88vh; margin: auto; padding: 22px; overflow-y: auto; background: color-mix(in srgb, var(--surface-solid) 90%, transparent); }
+    .modal.modal-wide { width: min(880px, 94vw); }
+    .status { position: fixed; right: 24px; bottom: 22px; z-index: 60; max-width: min(440px, calc(100vw - 48px)); min-height: 0; margin: 0; padding: 11px 16px; color: var(--text); background: color-mix(in srgb, var(--surface-solid) 92%, transparent); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); border: 1px solid var(--glass-border); border-left: 4px solid var(--ok); border-radius: 12px; box-shadow: var(--shadow); font-size: 13px; cursor: pointer; }
+    .status.error { color: var(--text); border-left-color: var(--danger); }
+    .status:empty { display: none; }
+
+    /* ---- confirm / prompt dialog ---- */
+    .dialog-layer { position: fixed; inset: 0; z-index: 70; display: grid; place-items: center; padding: 20px; }
+    .dialog-backdrop { position: absolute; inset: 0; background: rgba(8, 12, 32, .5); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+    .dialog-box { position: relative; width: min(420px, 100%); padding: 24px; background: color-mix(in srgb, var(--surface-solid) 92%, transparent); border: 1px solid var(--glass-border); border-radius: 18px; box-shadow: 0 24px 60px rgba(8, 12, 40, .35); backdrop-filter: blur(24px) saturate(160%); -webkit-backdrop-filter: blur(24px) saturate(160%); animation: dialog-in .16s ease-out; }
+    @keyframes dialog-in { from { opacity: 0; transform: translateY(6px) scale(.97); } to { opacity: 1; transform: none; } }
+    .dialog-icon { display: grid; place-items: center; width: 42px; height: 42px; margin-bottom: 14px; color: var(--active-text); background: var(--active-bg); border-radius: 13px; font-size: 20px; font-weight: 700; }
+    .dialog-box[data-kind="danger"] .dialog-icon { color: var(--danger); background: color-mix(in srgb, var(--danger) 15%, transparent); }
+    .dialog-title { margin: 0 0 6px; font-size: 17px; font-weight: 680; letter-spacing: -.01em; }
+    .dialog-message { margin: 0; color: var(--text-secondary); font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
+    .dialog-box .field { margin-top: 14px; }
+    .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 22px; }
+    .button.button-primary.button-destructive { background: linear-gradient(180deg, #ea4f63, #cf2f45); border-color: #bd2a3e; box-shadow: 0 4px 14px rgba(207, 47, 69, .35), inset 0 1px 0 rgba(255, 255, 255, .25); }
+    @media (prefers-reduced-motion: reduce) { .dialog-box { animation: none; } }
+
+    @media (prefers-reduced-motion: reduce) {
+      * { transition: none !important; }
+    }
+    @media (max-width: 980px) {
+      .app-shell { grid-template-columns: 210px minmax(0, 1fr); }
+      .action-groups { grid-template-columns: 1fr; }
+      .stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .form-grid.list-details-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 900px) {
+      .list-workspace-grid { display: block; overflow-y: auto; }
+      #emailRecordsPanel { height: 70vh; margin-bottom: 16px; }
+      #assignedActionsPanel { height: 35vh; }
+    }
+    @media (max-width: 760px) {
+      body { min-width: 360px; height: 100vh; overflow: hidden; }
+      .app-shell { display: flex; flex-direction: column; height: 100vh; min-height: 0; overflow: hidden; }
+      .sidebar { height: 34vh; max-height: 34vh; flex: 0 0 34vh; overflow-y: auto; padding: 14px; border-right: 0; border-bottom: 1px solid var(--glass-border); }
+      .brand { margin: 0 4px 12px; }
+      .side-label, .sidebar-bottom { display: none; }
+      .section-nav { display: flex; overflow-x: auto; margin-bottom: 12px; }
+      .section-nav-item { min-width: max-content; }
+      .list-nav { display: grid; flex: none; max-height: 24vh; overflow-y: auto; }
+      .list-nav-item { min-width: 0; }
+      .main { height: auto; min-height: 0; flex: 1; overflow: hidden; padding: 20px 14px; }
+      .topbar { align-items: flex-start; flex-direction: column; margin-bottom: 20px; }
+      .list-workspace-grid { grid-template-columns: 1fr; }
+      .stats { gap: 8px; }
+      .stat-card { padding: 12px; }
+      .stat-value { font-size: 20px; }
+      .form-grid { grid-template-columns: 1fr; }
+      .form-grid.list-details-form-grid { grid-template-columns: 1fr; }
+      .appearance-controls { grid-template-columns: 1fr; }
+      .field-full { grid-column: auto; }
+      .panel { padding: 15px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand"><span class="brand-mark">✉</span><span>Email Sub Manager</span></div>
+      <nav class="section-nav" aria-label="Application sections">
+        <button class="section-nav-item active" type="button" data-app-section="main" aria-current="page">Main</button>
+        <button class="section-nav-item" type="button" data-app-section="insights">Insights</button>
+        <button class="section-nav-item" type="button" data-app-section="settings">Settings</button>
+      </nav>
+      <div class="side-head"><p class="side-label">Subscription lists</p><button id="addListBtn" class="button button-primary button-quiet" type="button">＋ New list</button></div>
+      <input id="listSearch" class="list-search" type="search" aria-label="Search subscription lists and records" placeholder="Search list, email, proxy…">
+      <nav id="listNav" class="list-nav" aria-label="Subscription lists"></nav>
+      <div class="sidebar-bottom">
+        <p class="schema-note">Changes save automatically. Use Export for a backup copy.</p>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div>
+          <h1 id="pageTitle" class="page-title">Email subscriptions</h1>
+          <p id="pageSubtitle" class="page-subtitle">Create and manage your subscription lists.</p>
+        </div>
+        <div class="toolbar">
+          <span id="saveState" class="save-state" role="status">Autosave on</span>
+          <button id="loadBtn" class="button" type="button" title="Open a JSON file and replace the current data">Import</button>
+          <button id="saveBtn" class="button" type="button" title="Save a backup copy as a JSON file">Export</button>
+        </div>
+      </header>
+      <div class="content">
+        <div id="mainView">
+
+        <section id="welcomePanel" class="panel empty-state">
+          <strong>No subscription lists yet</strong>
+          Add a list to start recording email details and tracking the actions you need to complete.
+          <div style="margin-top:16px"><button id="welcomeAddBtn" class="button button-primary" type="button">＋ Create first list</button></div>
+        </section>
+
+        <div id="listWorkspace" hidden>
+          <details id="listDetailsPanel" class="panel list-details-panel">
+            <summary>List details<span id="listDetailsHint" class="details-hint"></span></summary>
+            <div class="list-details-body">
+              <form id="listForm">
+              <div class="form-grid list-details-form-grid">
+                <div class="field"><label for="listName">List name</label><input id="listName" required maxlength="120"></div>
+                <div class="field"><label for="listTag">Tag</label><input id="listTag" maxlength="80" placeholder="e.g. rp1"></div>
+                <div class="field"><label for="listComments">Comments</label><textarea id="listComments" rows="1"></textarea></div>
+                <div class="field"><label for="lastUpdateName">Last update note</label><input id="lastUpdateName" placeholder="e.g. Updated password"></div>
+              </div>
+            </form>
+              <div class="panel-actions">
+                <button id="deleteListBtn" class="button button-quiet button-danger" type="button">Delete list</button>
+                <button class="button button-primary button-quiet" type="submit" form="listForm">Save details</button>
+              </div>
+            </div>
+          </details>
+
+          <div class="list-workspace-grid">
+            <section id="emailRecordsPanel" class="panel">
+              <div class="records-head">
+                <div class="segmented" role="group" aria-label="Record view">
+                  <button id="excelViewBtn" class="button button-quiet" type="button">Table</button>
+                  <button id="rawViewBtn" class="button button-quiet" type="button">Raw</button>
+                  <button id="detailViewBtn" class="button button-quiet" type="button">Details</button>
+                </div>
+                <input id="recordFilter" class="record-filter" type="search" placeholder="Filter records…" aria-label="Filter email records">
+                <span id="recordCount" class="record-count"></span>
+                <div class="records-actions">
+                  <button id="toggleSecretsBtn" class="button button-quiet" type="button" aria-pressed="false">Show secrets</button>
+                  <details class="menu">
+                    <summary class="button button-quiet">Export</summary>
+                    <div class="menu-list">
+                      <button id="copyExcelBtn" class="menu-item" type="button">Copy for Excel</button>
+                      <button id="copyRawBtn" class="menu-item" type="button">Copy as raw text</button>
+                      <button id="exportExcelBtn" class="menu-item" type="button">Download .xlsx file</button>
+                    </div>
+                  </details>
+                  <details class="menu">
+                    <summary class="button button-quiet">Bulk edit</summary>
+                    <div class="menu-list">
+                      <button id="updateRecordsBtn" class="menu-item" type="button">Update a field from a list…</button>
+                      <button id="assignProxiesBtn" class="menu-item" type="button">Assign proxies…</button>
+                    </div>
+                  </details>
+                  <button id="addEmailBtn" class="button button-primary button-quiet" type="button">＋ Add email</button>
+                </div>
+              </div>
+              <div id="emailTable" class="table-wrap"></div>
+              <textarea id="rawDataView" class="raw-data-view" aria-label="Raw email data" readonly hidden></textarea>
+              <div id="emailDetailView" class="email-detail-view" aria-label="Read-only email details" hidden></div>
+            </section>
+
+            <section id="assignedActionsPanel" class="panel">
+              <div class="panel-heading">
+                <div><h2>Assigned actions</h2><p class="panel-hint">Actions are grouped by day; drag to reorder within each day.</p></div>
+              </div>
+              <div id="assignedActions" class="assigned-list"></div>
+            </section>
+          </div>
+        </div>
+        </div>
+
+        <section id="insightsView" hidden>
+          <div class="panel-heading">
+            <div><h2>Insights</h2><p class="panel-hint">A summary of your lists, email records, and available actions.</p></div>
+          </div>
+          <div class="stats" aria-label="Summary">
+            <div class="stat-card"><span class="eyebrow">Lists</span><strong id="listStat" class="stat-value">0</strong></div>
+            <div class="stat-card"><span class="eyebrow">Email records</span><strong id="emailStat" class="stat-value">0</strong></div>
+            <div class="stat-card"><span class="eyebrow">Available actions</span><strong id="actionStat" class="stat-value">0</strong></div>
+          </div>
+        </section>
+
+        <section id="settingsView" hidden>
+          <section class="panel">
+            <div class="panel-heading">
+              <div><h2>Settings</h2><p class="panel-hint">Customize the appearance and reusable actions.</p></div>
+            </div>
+            <div class="settings-section">
+              <div class="panel-heading">
+                <div><h2>Appearance</h2><p class="panel-hint">Choose a color mode and customize the accent color.</p></div>
+                <button id="resetThemeBtn" class="button button-quiet" type="button">Reset appearance</button>
+              </div>
+              <div class="appearance-controls">
+                <div class="appearance-control">
+                  <label for="themeMode">Color mode</label>
+                  <select id="themeMode">
+                    <option value="light">Light</option>
+                    <option value="dark">Dark</option>
+                  </select>
+                </div>
+                <div class="appearance-control">
+                  <label for="themeAccent">Accent color</label>
+                  <div class="appearance-color-row">
+                    <input id="themeAccent" type="color" value="#4169e1">
+                    <p class="appearance-help">Used for primary buttons and selected navigation items.</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="settings-section">
+              <div class="panel-heading">
+                <div><h2>Action library</h2><p class="panel-hint">Maintain reusable actions for each day.</p></div>
+              </div>
+              <div id="actionGroups" class="action-groups"></div>
+            </div>
+          </section>
+        </section>
+      </div>
+    </main>
+  </div>
+  <div id="modalOverlay" class="modal-overlay" hidden></div>
+  <section id="newListPanel" class="panel modal modal-wide" role="dialog" aria-modal="true" hidden>
+          <div class="panel-heading">
+            <div><h2>Create subscription list</h2><p class="panel-hint">Add list details and import its email records.</p></div>
+          </div>
+          <form id="newListForm">
+            <div class="form-grid">
+              <div class="field"><label for="newListName">List name</label><input id="newListName" required maxlength="120"></div>
+              <div class="field"><label for="newListTag">Tag</label><input id="newListTag" maxlength="80" placeholder="e.g. rp1"></div>
+              <div class="field field-full"><label for="newListComments">Comment</label><textarea id="newListComments"></textarea></div>
+              <div class="field">
+                <label for="importFormat">Input format</label>
+                <select id="importFormat"><option value="excel">Excel (tab-separated paste)</option><option value="raw">Raw text (semicolon-separated)</option></select>
+              </div>
+              <div class="field field-full">
+                <label for="newListRows">Email records</label>
+                <textarea id="newListRows" rows="7" placeholder="email;password;proxy;proxy_port;auth_code:...;backup_code"></textarea>
+                <p class="import-help">Use this order: email; password; proxy; proxy port; authentication code; backup code. Keep empty fields in place with semicolons, or omit proxy and port entirely (email;pass;auth-code;backup-code). Empty proxy ports default to 0000; other missing values stay empty. Missing auth_code: prefixes are added automatically.</p>
+              </div>
+              <div class="field field-full">
+                <label for="proxyList">Proxy IP list (optional)</label>
+                <textarea id="proxyList" rows="4" placeholder="81.22.111.9&#10;32.33.554.2"></textarea>
+                <p class="import-help">Enter one proxy per line, or separate them with semicolons. If there are fewer proxies than records, the app asks before randomly reusing proxies.</p>
+              </div>
+            </div>
+            <p class="import-help">Passwords and authentication codes are included in local data.json and exported files. Keep those files in a secure location.</p>
+            <div class="panel-actions">
+              <button id="cancelNewListBtn" class="button" type="button">Cancel</button>
+              <button class="button button-primary" type="submit">Create list</button>
+            </div>
+          </form>
+        </section>
+  <form id="updateRecordsForm" class="panel modal" role="dialog" aria-modal="true" hidden>
+              <div class="panel-heading">
+                <div><h2>Update records</h2><p class="panel-hint">Match each row by email and update only the selected field.</p></div>
+              </div>
+              <div class="form-grid">
+                <div class="field">
+                  <label for="updateField">Field to update</label>
+                  <select id="updateField">
+                    <option value="password">Password</option>
+                    <option value="proxy">Proxy</option>
+                    <option value="proxy_port">Proxy port</option>
+                    <option value="backup_email">Backup email</option>
+                    <option value="authontication_code">Authentication code</option>
+                    <option value="backup_code">Backup code</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="updateFormat">Updated list format</label>
+                  <select id="updateFormat">
+                    <option value="raw">Raw text (semicolon-separated)</option>
+                    <option value="excel">Excel (tab-separated)</option>
+                  </select>
+                </div>
+                <div class="field field-full">
+                  <label for="updateRows">Updated list</label>
+                  <textarea id="updateRows" rows="7" placeholder="email;password;proxy;proxy_port;backup_email;auth_code:...;backup_code"></textarea>
+                  <p class="import-help">Paste the complete updated rows in the selected format. Email addresses must match existing records. Only the selected field changes; changed records are marked with the selected field and current edit time.</p>
+                </div>
+              </div>
+              <div class="panel-actions">
+                <button id="cancelUpdateBtn" class="button" type="button">Cancel</button>
+                <button class="button button-primary" type="submit">Apply updates</button>
+              </div>
+            </form>
+  <form id="assignProxiesForm" class="panel modal" role="dialog" aria-modal="true" hidden>
+              <div class="panel-heading">
+                <div><h2>Assign proxy IPs</h2><p class="panel-hint">Proxies are assigned to email records in their current order.</p></div>
+              </div>
+              <div class="field field-full">
+                <label for="assignProxiesRows">Proxy IP list</label>
+                <textarea id="assignProxiesRows" rows="5" placeholder="81.22.111.9&#10;32.33.554.2"></textarea>
+                <p class="import-help">Enter one proxy per line or separate them with semicolons. If there are fewer proxies than email records, you can approve random reuse. If there are more, you can approve using the first proxies only.</p>
+              </div>
+              <div class="panel-actions">
+                <button id="cancelAssignProxiesBtn" class="button" type="button">Cancel</button>
+                <button class="button button-primary" type="submit">Assign proxies</button>
+              </div>
+            </form>
+  <form id="emailForm" class="panel modal" role="dialog" aria-modal="true" hidden>
+              <div class="panel-heading"><div><h2 id="emailFormTitle">New email record</h2></div></div>
+              <div class="form-grid">
+                <div class="field"><label for="emailAddress">Email</label><input id="emailAddress" type="email" required></div>
+                <div class="field"><label for="emailPassword">Password</label><input id="emailPassword" type="password" autocomplete="new-password"></div>
+                <div class="field"><label for="emailProxy">Proxy</label><input id="emailProxy"></div>
+                <div class="field"><label for="emailProxyPort">Proxy port</label><input id="emailProxyPort"></div>
+                <div class="field"><label for="emailBackup">Backup email</label><input id="emailBackup" type="email"></div>
+                <div class="field"><label for="emailAuth">Authentication code</label><input id="emailAuth" type="password" autocomplete="off"></div>
+                <div class="field"><label for="emailBackupCode">Backup code</label><input id="emailBackupCode" type="password" autocomplete="off"></div>
+                <div class="field"><label for="emailUpdateKey">Last update key</label><input id="emailUpdateKey"></div>
+                <div class="field field-full"><label for="emailComments">Comments</label><textarea id="emailComments"></textarea></div>
+              </div>
+              <div class="panel-actions">
+                <button id="cancelEmailBtn" class="button" type="button">Cancel</button>
+                <button class="button button-primary" type="submit">Save email record</button>
+              </div>
+              </form>
+  <section id="emailHistoryPanel" class="panel modal modal-wide" role="dialog" aria-modal="true" hidden>
+              <div class="panel-heading">
+                <div>
+                  <h2 id="emailHistoryTitle">Email record history</h2>
+                  <p id="emailHistoryCreated" class="panel-hint"></p>
+                </div>
+                <button id="closeEmailHistoryBtn" class="button button-quiet" type="button">Close</button>
+              </div>
+              <div id="emailHistoryDetails" class="table-wrap"></div>
+            </section>
+  <p id="statusMessage" class="status" role="status" aria-live="polite" title="Click to dismiss"></p>
+  <div id="dialogLayer" class="dialog-layer" hidden>
+    <div class="dialog-backdrop"></div>
+    <div id="dialogBox" class="dialog-box" role="alertdialog" aria-modal="true" aria-labelledby="dialogTitle" aria-describedby="dialogMessage">
+      <div id="dialogIcon" class="dialog-icon" aria-hidden="true">?</div>
+      <h2 id="dialogTitle" class="dialog-title"></h2>
+      <p id="dialogMessage" class="dialog-message"></p>
+      <div id="dialogField" class="field" hidden>
+        <label id="dialogFieldLabel" for="dialogInput"></label>
+        <input id="dialogInput" autocomplete="off">
+      </div>
+      <div class="dialog-actions">
+        <button id="dialogCancel" class="button" type="button">Cancel</button>
+        <button id="dialogConfirm" class="button button-primary" type="button">Confirm</button>
+      </div>
+    </div>
+  </div>
+  <script src="renderer.js"></script>
+</body>
+</html>
