@@ -1,0 +1,120 @@
+{
+    "actions": {
+        "day_one_actions" : [
+    { "index": 1, "action": "Change Language" },
+    { "index": 2, "action": "Notifications" },
+    { "index": 3, "action": "Change Profile Photo" },
+    { "index": 4, "action": "Subscribe to Newsletter" },
+    { "index": 5, "action": "Open Youtube v2" }
+],
+
+    "day_two_actions" : [
+        { "index": 1, "action": "Disable Forwarding" },
+        { "index": 2, "action": "Delete Filters" },
+        { "index": 3, "action": "Open Switch Advanced Tool Bar" },
+        { "index": 4, "action": "Send messages Between Emails" },
+        { "index": 5, "action": "Confirm 3 Newsletters" },
+        { "index": 6, "action": "Send 10 Newsletters to spam + Delete" },
+        { "index": 7, "action": "Delete 10 Newsletters from Inbox" },
+        { "index": 8, "action": "Open Youtube v2" }
+    ],
+
+    "day_three_actions" : [
+        { "index": 1, "action": "Change Password" },
+        { "index": 2, "action": "Regenerate Authentication Code" },
+        { "index": 3, "action": "Disable Backup code" },
+        { "index": 4, "action": "Send 10 Newsletters to spam + Delete" },
+        { "index": 5, "action": "Google By Search" },
+        { "index": 6, "action": "Sign Up with Google account" }
+    ]
+    },
+    "all_sub_lists" : [
+{
+    "name" : "sub list 1 name example",
+    "tag" : "rp1",
+    "comments" : "This is a comment for the sub list",
+    "the_last_update_name" : "for example update password ",
+    "created_date" : "2023-06-01 12:00:00",
+    "last_edit_date" : "2023-06-01 12:00:00",
+    "read_data" : "",
+    "row_data" : "email1;password;proxy;proxy_port;backup_email;auth_code:sdhfhsldhfldsk,backup_code\nemail2;password;proxy;proxy_port;backup_email;auth_code:sdhfhsldhfldsk,backup_code\nemail3;password;proxy;proxy_port;backup_email;auth_code:sdhfhsldhfldsk,backup_code\n",
+    "excel_file_path" : "path/to/excel/file.xlsx",
+    "actions" : [
+        { "group": "day_one_actions", "action": "Change Language" }
+    ],
+    "data" : {
+        "email_list" : [
+            {
+                "id" : "random_id",
+                "tag" : "rp1",
+                "email" : "email@gmail.com",
+                "password" : "password",
+                "proxy" : "proxy",  
+                "proxy_port" : "proxy_port",
+                "backup_email" : "backup_email",
+                "authontication_code" : "auth_code:xyxzhjlhdsofsaljfsdfh",
+                "backup_code" : "backup_code",
+                "the_last_update_key" : "",
+                "last_time_edited" : "2023-06-01 12:00:00",
+                "created_at" : "2023-06-01 12:00:00",
+                "change_history" : [
+                    {
+                        "field" : "password",
+                        "previous_value" : "previous_password",
+                        "new_value" : "password",
+                        "changed_at" : "2023-06-02 12:00:00"
+                    }
+                ],
+                "comments" : "This is a comment for the email entry"
+            }
+        ]
+    }
+
+},
+{
+    "name" : "sub list 2 name example",
+    "tag" : "rp3",
+    "created_date" : "2023-06-01 12:00:00",
+    "last_edit_date" : "2023-06-01 12:00:00",
+    "comments" : "This is a comment for the sub list",
+    "the_last_update_name" : "for example update password ",
+    "read_data" : "",
+    "row_data" : "email1;password;proxy;proxy_port;backup_email;auth_code:sdhfhsldhfldsk,backup_code\nemail2;password;proxy;proxy_port;backup_email;auth_code:sdhfhsldhfldsk,backup_code\nemail3;password;proxy;proxy_port;backup_email;auth_code:sdhfhsldhfldsk,backup_code\n",
+    "excel_file_path" : "path/to/excel/file.xlsx",
+    "actions" : [
+        { "group": "day_two_actions", "action": "Disable Forwarding" }
+    ],
+    "data" : {
+        "email_list" : [
+            {
+                "id" : "random_id",
+                "tag" : "rp3",
+                "email" : "email@gmail.com",
+                "password" : "password",
+                "proxy" : "proxy",  
+                "proxy_port" : "proxy_port",
+                "backup_email" : "backup_email",
+                "authontication_code" : "auth_code:xyxzhjlhdsofsaljfsdfh",
+                "backup_code" : "backup_code",
+                "the_last_update_key" : "",
+                "last_time_edited" : "2023-06-01 12:00:00",
+                "created_at" : "2023-06-01 12:00:00",
+                "change_history" : [
+                    {
+                        "field" : "password",
+                        "previous_value" : "previous_password",
+                        "new_value" : "password",
+                        "changed_at" : "2023-06-02 12:00:00"
+                    }
+                ],
+                "comments" : "This is a comment for the email entry"
+            }
+        ]
+    }
+
+}
+]
+}
+
+
+
