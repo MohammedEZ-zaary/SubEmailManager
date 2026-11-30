@@ -160,7 +160,7 @@
     #emailDetailView { display: flex; flex: 1; min-height: 0; flex-direction: column; gap: 12px; overflow: auto; }
     #emailHistoryPanel, #updateRecordsForm, #assignProxiesForm, #emailForm { flex: 0 1 55%; min-height: 0; overflow-y: auto; }
 
-    .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-bottom: 20px; }
+    .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 20px; }
     .stat-card, .panel { background: var(--surface); border: 1px solid var(--glass-border); border-radius: 16px; box-shadow: var(--shadow); backdrop-filter: blur(22px) saturate(160%); -webkit-backdrop-filter: blur(22px) saturate(160%); }
     .panel .panel { background: var(--surface-soft); border-color: var(--line); border-radius: 12px; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
     .stat-card { padding: 18px 20px; }
@@ -309,13 +309,43 @@
     .button.button-primary.button-destructive { background: linear-gradient(180deg, #ea4f63, #cf2f45); border-color: #bd2a3e; box-shadow: 0 4px 14px rgba(207, 47, 69, .35), inset 0 1px 0 rgba(255, 255, 255, .25); }
     @media (prefers-reduced-motion: reduce) { .dialog-box { animation: none; } }
 
+    /* ---- bad records ---- */
+    .stat-card-bad .stat-value { color: var(--danger); }
+    .stat-hint { display: block; margin-top: 4px; color: var(--muted); font-size: 12px; }
+    .section-nav-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .nav-badge { min-width: 20px; padding: 1px 7px; color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, transparent); border-radius: 999px; font-size: 11px; font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; }
+    .bad-banner { flex: 0 0 auto; margin: 0 0 14px; padding: 10px 14px; color: var(--text-secondary); background: color-mix(in srgb, var(--danger) 9%, var(--surface-soft)); border: 1px solid color-mix(in srgb, var(--danger) 26%, transparent); border-left: 4px solid var(--danger); border-radius: 12px; font-size: 12px; line-height: 1.5; }
+    .bad-banner strong { color: var(--danger); }
+
+    /* ---- bad records: warmer look so it never reads as Main ---- */
+    :root[data-view="bad"] { --app-bg: #fbece6; --sidebar-bg: rgba(255, 247, 243, .55); --surface-solid: #fff7f3; --line: rgba(130, 60, 40, .13); --shadow: 0 8px 30px rgba(140, 62, 40, .14); --blob-b: rgba(255, 176, 64, .42); --blob-c: rgba(240, 84, 110, .30); --blob-d: rgba(176, 92, 160, .26); }
+    :root[data-theme="dark"][data-view="bad"] { --app-bg: #170b0f; --surface: rgba(52, 28, 34, .56); --surface-solid: #2a161c; --surface-soft: rgba(70, 40, 48, .5); --surface-hover: rgba(94, 54, 64, .6); --sidebar-bg: rgba(34, 17, 23, .58); --input-bg: rgba(22, 9, 14, .55); --line: rgba(255, 170, 150, .14); --glass-border: rgba(255, 205, 190, .16); --blob-b: rgba(245, 140, 40, .30); --blob-c: rgba(220, 60, 90, .24); --blob-d: rgba(150, 70, 140, .22); }
+    :root[data-view="bad"] .page-title::after { content: "Deleted items"; margin-left: 12px; padding: 3px 10px; color: var(--active-text); background: var(--active-bg); border: 1px solid color-mix(in srgb, var(--blue) 30%, transparent); border-radius: 999px; font-size: 11px; font-weight: 650; letter-spacing: 0; vertical-align: middle; }
+    :root[data-view="bad"] .list-workspace-grid { grid-template-columns: minmax(0, 1fr); }
+    .restore-btn { color: var(--active-text); }
+    .restore-btn:hover { color: var(--active-text); background: var(--active-bg); }
+
+    /* ---- app updates ---- */
+    .nav-badge-info { color: var(--active-text); background: var(--active-bg); }
+    .update-source { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto; align-items: end; gap: 12px; max-width: 720px; }
+    .update-result { max-width: 720px; margin-top: 16px; padding: 14px 16px; background: var(--surface-soft); border: 1px solid var(--line); border-radius: 12px; }
+    .update-summary { margin: 0 0 4px; font-size: 14px; font-weight: 650; }
+    .update-summary.ok { color: var(--ok); }
+    .update-summary.error { color: var(--danger); }
+    .update-commit { margin: 0 0 10px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+    .update-files summary { cursor: pointer; color: var(--text-secondary); font-size: 12px; font-weight: 600; }
+    .update-files ul { display: grid; gap: 4px; max-height: 200px; margin: 8px 0 0; padding: 0; overflow: auto; list-style: none; }
+    .update-files li { display: flex; align-items: center; gap: 8px; color: var(--text-secondary); font: 12px/1.5 "Cascadia Mono", Consolas, monospace; }
+    .update-tag { padding: 0 8px; color: var(--active-text); background: var(--active-bg); border-radius: 999px; font: 700 10px/1.7 system-ui, sans-serif; }
+    @media (max-width: 760px) { .update-source { grid-template-columns: 1fr; } }
+
     @media (prefers-reduced-motion: reduce) {
       * { transition: none !important; }
     }
     @media (max-width: 980px) {
       .app-shell { grid-template-columns: 210px minmax(0, 1fr); }
       .action-groups { grid-template-columns: 1fr; }
-      .stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .form-grid.list-details-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
     @media (max-width: 900px) {
@@ -354,9 +384,10 @@
       <nav class="section-nav" aria-label="Application sections">
         <button class="section-nav-item active" type="button" data-app-section="main" aria-current="page">Main</button>
         <button class="section-nav-item" type="button" data-app-section="insights">Insights</button>
-        <button class="section-nav-item" type="button" data-app-section="settings">Settings</button>
+        <button class="section-nav-item" type="button" data-app-section="bad">Bad Records<span id="badCountBadge" class="nav-badge" hidden></span></button>
+        <button class="section-nav-item" type="button" data-app-section="settings">Settings<span id="updateBadge" class="nav-badge nav-badge-info" hidden>Update</span></button>
       </nav>
-      <div class="side-head"><p class="side-label">Subscription lists</p><button id="addListBtn" class="button button-primary button-quiet" type="button">＋ New list</button></div>
+      <div class="side-head"><p id="listsLabel" class="side-label">Subscription lists</p><button id="addListBtn" class="button button-primary button-quiet" type="button">＋ New list</button></div>
       <input id="listSearch" class="list-search" type="search" aria-label="Search subscription lists and records" placeholder="Search list, email, proxy…">
       <nav id="listNav" class="list-nav" aria-label="Subscription lists"></nav>
       <div class="sidebar-bottom">
@@ -379,10 +410,11 @@
       <div class="content">
         <div id="mainView">
 
+        <p id="badBanner" class="bad-banner" hidden><strong>Bad Records.</strong> Email records and lists you delete from Main are kept here. Use Restore to move them back to Main. Deleting something here removes it permanently.</p>
         <section id="welcomePanel" class="panel empty-state">
-          <strong>No subscription lists yet</strong>
-          Add a list to start recording email details and tracking the actions you need to complete.
-          <div style="margin-top:16px"><button id="welcomeAddBtn" class="button button-primary" type="button">＋ Create first list</button></div>
+          <strong id="welcomeTitle">No subscription lists yet</strong>
+          <span id="welcomeText">Add a list to start recording email details and tracking the actions you need to complete.</span>
+          <div id="welcomeActions" style="margin-top:16px"><button id="welcomeAddBtn" class="button button-primary" type="button">＋ Create first list</button></div>
         </section>
 
         <div id="listWorkspace" hidden>
@@ -424,7 +456,7 @@
                       <button id="exportExcelBtn" class="menu-item" type="button">Download .xlsx file</button>
                     </div>
                   </details>
-                  <details class="menu">
+                  <details id="bulkEditMenu" class="menu">
                     <summary class="button button-quiet">Bulk edit</summary>
                     <div class="menu-list">
                       <button id="updateRecordsBtn" class="menu-item" type="button">Update a field from a list…</button>
@@ -432,6 +464,7 @@
                     </div>
                   </details>
                   <button id="addEmailBtn" class="button button-primary button-quiet" type="button">＋ Add email</button>
+                  <button id="restoreListBtn" class="button button-primary button-quiet" type="button" hidden>↩ Restore list</button>
                 </div>
               </div>
               <div id="emailTable" class="table-wrap"></div>
@@ -457,6 +490,7 @@
             <div class="stat-card"><span class="eyebrow">Lists</span><strong id="listStat" class="stat-value">0</strong></div>
             <div class="stat-card"><span class="eyebrow">Email records</span><strong id="emailStat" class="stat-value">0</strong></div>
             <div class="stat-card"><span class="eyebrow">Available actions</span><strong id="actionStat" class="stat-value">0</strong></div>
+            <div class="stat-card stat-card-bad"><span class="eyebrow">Bad records</span><strong id="badStat" class="stat-value">0</strong><span id="badStatHint" class="stat-hint">Deleted from Main</span></div>
           </div>
         </section>
 
@@ -484,6 +518,30 @@
                     <input id="themeAccent" type="color" value="#4169e1">
                     <p class="appearance-help">Used for primary buttons and selected navigation items.</p>
                   </div>
+                </div>
+              </div>
+            </div>
+            <div class="settings-section" id="updateSection">
+              <div class="panel-heading">
+                <div><h2>App updates</h2><p id="updateVersion" class="panel-hint">Check GitHub for a newer version of the app.</p></div>
+                <button id="checkUpdateBtn" class="button button-primary button-quiet" type="button">Check for updates</button>
+              </div>
+              <div class="update-source">
+                <div class="field"><label for="updateRepo">GitHub repository</label><input id="updateRepo" type="text" placeholder="owner/repository or GitHub URL" autocomplete="off" spellcheck="false"></div>
+                <div class="field"><label for="updateBranch">Branch</label><input id="updateBranch" type="text" value="main" autocomplete="off" spellcheck="false"></div>
+                <button id="saveUpdateSourceBtn" class="button" type="button">Save</button>
+              </div>
+              <div id="updateResult" class="update-result" hidden>
+                <p id="updateSummary" class="update-summary"></p>
+                <p id="updateCommit" class="update-commit"></p>
+                <details id="updateFilesBox" class="update-files">
+                  <summary>Files that will change (<span id="updateFileCount">0</span>)</summary>
+                  <ul id="updateFiles"></ul>
+                </details>
+                <p id="updateNote" class="import-help"></p>
+                <div class="panel-actions">
+                  <button id="applyUpdateBtn" class="button button-primary button-quiet" type="button" hidden>Update now</button>
+                  <button id="restartBtn" class="button button-primary button-quiet" type="button" hidden>Restart now</button>
                 </div>
               </div>
             </div>

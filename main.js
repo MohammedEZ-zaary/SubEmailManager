@@ -2,11 +2,24 @@ const { app, BrowserWindow, dialog, ipcMain, clipboard } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const ExcelJS = require('exceljs');
+const updater = require('./updater');
 
 // Keep a global reference of the window object
 let mainWindow;
 let localSaveQueue = Promise.resolve();
-const localDataPath = path.join(__dirname, 'data', 'data.json');
+let badSaveQueue = Promise.resolve();
+// Where the data lives. A portable build unpacks itself to a temporary folder on every start (and an
+// installed build's app folder is replaced on update), so the data must never be stored inside the app:
+//  - portable .exe  -> a "data" folder next to the .exe (electron-builder sets PORTABLE_EXECUTABLE_DIR)
+//  - other packaged -> the per-user app data folder
+//  - from source    -> the project's "data" folder, as before
+const dataDir = process.env.PORTABLE_EXECUTABLE_DIR
+  ? path.join(process.env.PORTABLE_EXECUTABLE_DIR, 'data')
+  : app.isPackaged
+    ? path.join(app.getPath('userData'), 'data')
+    : path.join(__dirname, 'data');
+const localDataPath = path.join(dataDir, 'data.json');
+const badDataPath = path.join(dataDir, 'badRecords.json');
 
 function createWindow() {
   mainWindow = new BrowserWindow({
@@ -45,29 +58,71 @@ ipcMain.handle('clipboard:write', (_event, text) => {
   clipboard.writeText(text);
 });
 
-ipcMain.handle('data:load-local', async () => {
+const sameFile = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
+const stripBom = (text) => String(text).replace(/^\uFEFF/, '');
+
+// Every folder a "data" folder could be in, most likely first. The first one is where data is saved.
+function dataFolders() {
+  const folders = [];
+  const add = (folder) => { if (folder && !folders.some((known) => sameFile(known, folder))) folders.push(folder); };
+  add(dataDir);
+  if (process.env.PORTABLE_EXECUTABLE_DIR) add(path.join(process.env.PORTABLE_EXECUTABLE_DIR, 'data'));
+  if (process.env.PORTABLE_EXECUTABLE_FILE) add(path.join(path.dirname(process.env.PORTABLE_EXECUTABLE_FILE), 'data'));
+  add(path.join(path.dirname(process.execPath), 'data'));
+  add(path.join(process.cwd(), 'data'));
+  add(path.join(__dirname, 'data'));
+  add(path.join(app.getAppPath(), '..', 'data'));
+  add(path.join(app.getPath('userData'), 'data'));
+  add(app.getPath('userData'));
+  return folders;
+}
+
+async function readIfExists(file) {
   try {
-    const content = await fs.promises.readFile(localDataPath, 'utf8');
-    const data = JSON.parse(content);
-    validateDataFile(data);
-    return { found: true, content };
+    return await fs.promises.readFile(file, 'utf8');
   } catch (error) {
-    if (error.code !== 'ENOENT') throw error;
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null;
+    throw new Error(`Cannot read ${file}: ${error.message}`);
+  }
+}
+
+// Finds data.json / badRecords.json: the main location first, then every other likely folder. A file found
+// elsewhere is copied into the main location so it is found directly next time. A missing or empty file
+// is not an error; a damaged one is, and the message says which file.
+async function loadDataFile(targetPath, name) {
+  const searched = [targetPath];
+  const validate = (text, file) => {
+    try {
+      validateDataFile(JSON.parse(stripBom(text)));
+    } catch (error) {
+      throw new Error(`${file} is not a valid data file: ${error.message}`);
+    }
+  };
+
+  const direct = await readIfExists(targetPath);
+  if (direct !== null && direct.trim() !== '') {
+    validate(direct, targetPath);
+    return { found: true, content: stripBom(direct), filePath: targetPath };
   }
 
-  const legacyDataPath = path.join(app.getPath('userData'), 'data.json');
-  try {
-    const content = await fs.promises.readFile(legacyDataPath, 'utf8');
-    const data = JSON.parse(content);
-    validateDataFile(data);
-    await fs.promises.mkdir(path.dirname(localDataPath), { recursive: true });
-    await fs.promises.writeFile(localDataPath, content, 'utf8');
-    return { found: true, content };
-  } catch (error) {
-    if (error.code === 'ENOENT') return { found: false };
-    throw error;
+  for (const folder of dataFolders()) {
+    const file = path.join(folder, name);
+    if (sameFile(file, targetPath)) continue;
+    searched.push(file);
+    let text;
+    try { text = await readIfExists(file); } catch (error) { continue; }
+    if (text === null || text.trim() === '') continue;
+    try { validate(text, file); } catch (error) { continue; }
+    try {
+      await fs.promises.mkdir(path.dirname(targetPath), { recursive: true });
+      await fs.promises.writeFile(targetPath, stripBom(text), 'utf8');
+    } catch (error) { /* it is still loaded; saving reports a problem if the folder is not writable */ }
+    return { found: true, content: stripBom(text), filePath: file };
   }
-});
+  return { found: false, searched };
+}
+
+ipcMain.handle('data:load-local', () => loadDataFile(localDataPath, 'data.json'));
 
 ipcMain.handle('data:save-local', async (_event, content) => {
   if (typeof content !== 'string') throw new Error('No JSON content was provided.');
@@ -80,6 +135,26 @@ ipcMain.handle('data:save-local', async (_event, content) => {
   await localSaveQueue;
   return { filePath: localDataPath };
 });
+
+ipcMain.handle('bad:load-local', () => loadDataFile(badDataPath, 'badRecords.json'));
+
+ipcMain.handle('bad:save-local', async (_event, content) => {
+  if (typeof content !== 'string') throw new Error('No JSON content was provided.');
+  const data = JSON.parse(content);
+  validateDataFile(data);
+  badSaveQueue = badSaveQueue.catch(() => {}).then(async () => {
+    await fs.promises.mkdir(path.dirname(badDataPath), { recursive: true });
+    await fs.promises.writeFile(badDataPath, `${JSON.stringify(data, null, 2)}\n`, 'utf8');
+  });
+  await badSaveQueue;
+  return { filePath: badDataPath };
+});
+
+ipcMain.handle('update:get-config', () => updater.getInfo());
+ipcMain.handle('update:set-config', (_event, config) => updater.saveConfig(config));
+ipcMain.handle('update:check', () => updater.checkForUpdates());
+ipcMain.handle('update:apply', (event) => updater.applyUpdate(event.sender));
+ipcMain.handle('update:restart', () => updater.restart());
 
 ipcMain.handle('data:export-excel', async (_event, list) => {
   if (!list || typeof list !== 'object' || !Array.isArray(list.email_list)) {
@@ -156,6 +231,8 @@ ipcMain.handle('data:open', async () => {
 // This method will be called when Electron has finished initialization
 app.whenReady().then(() => {
   createWindow();
+  // Remove the previous portable .exe that an update renamed (it may still be closing, so wait a bit).
+  setTimeout(() => updater.cleanup().catch(() => {}), 10000);
 
   app.on('activate', function () {
     // On macOS, usually there is only one Browser Window open at a time

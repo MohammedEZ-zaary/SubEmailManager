@@ -77,6 +77,13 @@ let appData = {
   },
   all_sub_lists: []
 };
+let mainData = appData;
+let badData = createEmptyData();
+let datasetKey = 'main';
+const lastSelectedList = { main: null, bad: null };
+let badPersistenceReady = false;
+let saveMainFirst = false;
+const badViewAccent = '#d4472f';
 let selectedListId = null;
 let activeSection = 'main';
 let editingEmailId = null;
@@ -89,6 +96,15 @@ const recordFilterFields = ['email', 'proxy', 'proxy_port', 'backup_email', 'the
 const expandedListTags = new Set();
 let persistenceReady = false;
 let autosaveTimer = null;
+
+function createEmptyData() {
+  return {
+    actions: { day_one_actions: [], day_two_actions: [], day_three_actions: [] },
+    all_sub_lists: [],
+    action_library_initialized: false,
+    appearance: { mode: 'light', accent: '#4169e1' }
+  };
+}
 
 const byId = (id) => document.getElementById(id);
 const makeId = () => {
@@ -220,13 +236,13 @@ function darkenHexColor(hex, amount) {
 }
 
 function applyAppearance() {
-  appData.appearance = normalizeAppearance(appData.appearance);
+  mainData.appearance = normalizeAppearance(mainData.appearance);
   const root = document.documentElement;
-  root.dataset.theme = appData.appearance.mode;
-  root.style.setProperty('--blue', appData.appearance.accent);
-  root.style.setProperty('--blue-dark', darkenHexColor(appData.appearance.accent, 24));
-  byId('themeMode').value = appData.appearance.mode;
-  byId('themeAccent').value = appData.appearance.accent;
+  root.dataset.theme = mainData.appearance.mode;
+  root.style.setProperty('--blue', mainData.appearance.accent);
+  root.style.setProperty('--blue-dark', darkenHexColor(mainData.appearance.accent, 24));
+  byId('themeMode').value = mainData.appearance.mode;
+  byId('themeAccent').value = mainData.appearance.accent;
 }
 
 function initializeActionLibrary() {
@@ -255,14 +271,151 @@ function updateListMetadata(list) {
   if (list.row_data) list.row_data += '\n';
 }
 
-function exportData() {
+function exportData(data = appData) {
   return {
-    ...appData,
-    all_sub_lists: appData.all_sub_lists.map(({ id, ...list }) => list)
+    ...data,
+    all_sub_lists: data.all_sub_lists.map(({ id, ...list }) => list)
   };
 }
 
+// data/badRecords.json: same structure as data.json; actions and appearance mirror Main.
+function exportBadData() {
+  return {
+    actions: JSON.parse(JSON.stringify(mainData.actions)),
+    all_sub_lists: badData.all_sub_lists.map(({ id, ...list }) => list),
+    action_library_initialized: Boolean(mainData.action_library_initialized),
+    appearance: { ...mainData.appearance }
+  };
+}
+
+// Bad Records reuses the whole Main UI by pointing appData at the other dataset.
+function syncDataset() {
+  const wanted = activeSection === 'bad' ? 'bad' : 'main';
+  if (wanted === datasetKey) return;
+  lastSelectedList[datasetKey] = selectedListId;
+  datasetKey = wanted;
+  if (wanted === 'bad') badData.actions = JSON.parse(JSON.stringify(mainData.actions));
+  appData = wanted === 'bad' ? badData : mainData;
+  selectedListId = lastSelectedList[wanted];
+  if (!appData.all_sub_lists.some((list) => list.id === selectedListId)) {
+    selectedListId = appData.all_sub_lists.length ? appData.all_sub_lists[0].id : null;
+  }
+  const selected = currentList();
+  if (selected) expandedListTags.add(selected.tag.trim() || 'Untagged');
+  editingEmailId = null;
+  byId('recordFilter').value = '';
+  ['newListPanel', 'emailForm', 'updateRecordsForm', 'assignProxiesForm', 'emailHistoryPanel'].forEach((id) => { byId(id).hidden = true; });
+}
+
+function cloneJson(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+function findBadList(source) {
+  return badData.all_sub_lists.find((list) => list.name === source.name && list.tag === source.tag) || null;
+}
+
+function makeBadListFrom(source) {
+  return {
+    name: source.name,
+    tag: source.tag,
+    comments: source.comments,
+    the_last_update_name: source.the_last_update_name,
+    created_date: source.created_date,
+    last_edit_date: now(),
+    read_data: source.read_data,
+    row_data: '',
+    excel_file_path: source.excel_file_path,
+    actions: cloneJson(source.actions || []),
+    data: { email_list: [] },
+    id: makeId()
+  };
+}
+
+function applyViewAccent() {
+  const bad = activeSection === 'bad';
+  const accent = bad ? badViewAccent : mainData.appearance.accent;
+  const root = document.documentElement;
+  root.dataset.view = bad ? 'bad' : 'main';
+  root.style.setProperty('--blue', accent);
+  root.style.setProperty('--blue-dark', darkenHexColor(accent, 24));
+}
+
+// Copies records into the list with the same name + tag in `data`, creating it if needed.
+function copyRecordsInto(data, source, records) {
+  let target = data.all_sub_lists.find((list) => list.name === source.name && list.tag === source.tag);
+  if (!target) {
+    target = makeBadListFrom(source);
+    data.all_sub_lists.push(target);
+  }
+  const existing = emailsFor(target);
+  records.forEach((record) => {
+    const copy = cloneJson(record);
+    const at = existing.findIndex((item) => item.id === copy.id);
+    if (at >= 0) existing[at] = copy;
+    else existing.push(copy);
+  });
+  updateListMetadata(target);
+  return target;
+}
+
+function restoreRecord(id) {
+  const list = currentList();
+  if (!list) return;
+  const email = emailsFor(list).find((record) => record.id === id);
+  if (!email) return;
+  saveMainFirst = true;
+  const target = copyRecordsInto(mainData, list, [email]);
+  list.data.email_list = emailsFor(list).filter((record) => record.id !== id);
+  if (list.data.email_list.length === 0) {
+    appData.all_sub_lists = appData.all_sub_lists.filter((item) => item.id !== list.id);
+    selectedListId = appData.all_sub_lists.length ? appData.all_sub_lists[0].id : null;
+  } else {
+    updateListMetadata(list);
+  }
+  lastSelectedList.main = target.id;
+  expandedListTags.add(target.tag.trim() || 'Untagged');
+  resetEmailForm();
+  render();
+  setStatus(`Restored ${email.email} to "${target.name}" in Main.`);
+}
+
+function restoreList() {
+  const list = currentList();
+  if (!list) return;
+  const count = emailsFor(list).length;
+  saveMainFirst = true;
+  const target = copyRecordsInto(mainData, list, emailsFor(list));
+  appData.all_sub_lists = appData.all_sub_lists.filter((item) => item.id !== list.id);
+  selectedListId = appData.all_sub_lists.length ? appData.all_sub_lists[0].id : null;
+  lastSelectedList.main = target.id;
+  expandedListTags.add(target.tag.trim() || 'Untagged');
+  resetEmailForm();
+  render();
+  setStatus(`Restored "${target.name}" (${count} record${count === 1 ? '' : 's'}) to Main.`);
+}
+
+// Copies records into the matching bad list (same name + tag), creating it if needed.
+function moveRecordsToBad(source, records) {
+  saveMainFirst = false;
+  let target = findBadList(source);
+  if (!target) {
+    target = makeBadListFrom(source);
+    badData.all_sub_lists.push(target);
+  }
+  const existing = emailsFor(target);
+  records.forEach((record) => {
+    const copy = cloneJson(record);
+    const at = existing.findIndex((item) => item.id === copy.id);
+    if (at >= 0) existing[at] = copy;
+    else existing.push(copy);
+  });
+  updateListMetadata(target);
+}
+
 function render() {
+  syncDataset();
+  applyViewAccent();
   renderStats();
   renderListNav();
   renderActionGroups();
@@ -273,7 +426,25 @@ function render() {
     if (active) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
   });
-  byId('mainView').hidden = activeSection !== 'main';
+  const badView = activeSection === 'bad';
+  byId('mainView').hidden = activeSection !== 'main' && !badView;
+  byId('badBanner').hidden = !badView;
+  byId('addEmailBtn').hidden = badView;
+  byId('bulkEditMenu').hidden = badView;
+  byId('assignedActionsPanel').hidden = badView;
+  byId('restoreListBtn').hidden = !badView;
+  byId('addListBtn').hidden = badView;
+  byId('welcomeActions').hidden = badView;
+  byId('listsLabel').textContent = badView ? 'Bad record lists' : 'Subscription lists';
+  byId('welcomeTitle').textContent = badView ? 'No bad records yet' : 'No subscription lists yet';
+  byId('welcomeText').textContent = badView
+    ? 'Email records and lists you delete from Main will be kept here.'
+    : 'Add a list to start recording email details and tracking the actions you need to complete.';
+  byId('loadBtn').disabled = badView;
+  byId('loadBtn').title = badView ? 'Import is only available in Main' : 'Open a JSON file and replace the current data';
+  const badCount = badData.all_sub_lists.reduce((count, item) => count + emailsFor(item).length, 0);
+  byId('badCountBadge').hidden = badCount === 0;
+  byId('badCountBadge').textContent = String(badCount);
   byId('insightsView').hidden = activeSection !== 'insights';
   byId('settingsView').hidden = activeSection !== 'settings';
 
@@ -291,8 +462,8 @@ function render() {
     return;
   }
   if (!list) {
-    byId('pageTitle').textContent = 'Email subscriptions';
-    byId('pageSubtitle').textContent = 'Create and manage your subscription lists.';
+    byId('pageTitle').textContent = badView ? 'Bad Records' : 'Email subscriptions';
+    byId('pageSubtitle').textContent = badView ? 'Deleted email records and lists, kept for reference.' : 'Create and manage your subscription lists.';
     return;
   }
 
@@ -319,11 +490,14 @@ function scheduleAutosave() {
   clearTimeout(autosaveTimer);
   autosaveTimer = setTimeout(async () => {
     try {
-      await ipcRenderer.invoke('data:save-local', JSON.stringify(exportData()));
+      const saveBad = () => (badPersistenceReady ? ipcRenderer.invoke('bad:save-local', JSON.stringify(exportBadData())) : null);
+      const saveMain = () => ipcRenderer.invoke('data:save-local', JSON.stringify(exportData(mainData)));
+      // Whichever file receives the moved data is written first, so nothing is lost if a save fails.
+      if (saveMainFirst) { await saveMain(); await saveBad(); } else { await saveBad(); await saveMain(); }
       setSaveState(`Saved ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`);
     } catch (error) {
       setSaveState('Not saved', true);
-      setStatus(`Could not save local data.json: ${error.message}`, true);
+      setStatus(`Could not save local data: ${error.message}`, true);
     }
   }, 350);
 }
@@ -332,10 +506,14 @@ function renderStats() {
   byId('listStat').textContent = String(appData.all_sub_lists.length);
   byId('emailStat').textContent = String(appData.all_sub_lists.reduce((count, list) => count + emailsFor(list).length, 0));
   byId('actionStat').textContent = String(actionGroups.reduce((count, group) => count + appData.actions[group.key].length, 0));
+  const badRecords = badData.all_sub_lists.reduce((count, list) => count + emailsFor(list).length, 0);
+  const badLists = badData.all_sub_lists.length;
+  byId('badStat').textContent = String(badRecords);
+  byId('badStatHint').textContent = badLists === 0 ? 'Deleted from Main' : `In ${badLists} deleted list${badLists === 1 ? '' : 's'}`;
 }
 
 function selectList(list, tag) {
-  activeSection = 'main';
+  if (activeSection !== 'bad') activeSection = 'main';
   byId('newListPanel').hidden = true;
   selectedListId = list.id;
   expandedListTags.add(tag);
@@ -570,7 +748,18 @@ function renderEmailTable(list) {
     remove.title = 'Delete record';
     remove.setAttribute('aria-label', `Delete ${email.email}`);
     remove.addEventListener('click', () => deleteEmail(email.id));
-    actionWrap.append(history, edit, remove);
+    if (datasetKey === 'bad') {
+      const restore = document.createElement('button');
+      restore.type = 'button';
+      restore.className = 'button button-quiet restore-btn';
+      restore.textContent = '↩ Restore';
+      restore.title = 'Restore this record to Main';
+      restore.setAttribute('aria-label', `Restore ${email.email} to Main`);
+      restore.addEventListener('click', () => restoreRecord(email.id));
+      actionWrap.append(restore, history, edit, remove);
+    } else {
+      actionWrap.append(history, edit, remove);
+    }
     actions.appendChild(actionWrap);
     row.appendChild(actions);
     body.appendChild(row);
@@ -925,18 +1114,26 @@ async function deleteEmail(id) {
   const list = currentList();
   const email = emailsFor(list).find((record) => record.id === id);
   if (!email) return;
+  const inBad = datasetKey === 'bad';
+  if (!inBad && !badPersistenceReady) {
+    setStatus('Cannot delete: data/badRecords.json could not be loaded, so this record would be lost. Fix or remove that file and restart.', true);
+    return;
+  }
   const confirmed = await askConfirm({
-    title: 'Delete this record?',
-    message: `${email.email} will be removed from this list. This can't be undone.`,
-    confirmLabel: 'Delete record',
+    title: inBad ? 'Delete permanently?' : 'Delete this record?',
+    message: inBad
+      ? `${email.email} will be removed from Bad Records for good. This can't be undone.`
+      : `${email.email} will be removed from this list and moved to Bad Records.`,
+    confirmLabel: inBad ? 'Delete permanently' : 'Delete record',
     kind: 'danger',
     danger: true
   });
   if (!confirmed) return;
+  if (!inBad) moveRecordsToBad(list, [email]);
   list.data.email_list = emailsFor(list).filter((record) => record.id !== id);
   updateListMetadata(list);
   render();
-  setStatus(`Deleted ${email.email}.`);
+  setStatus(inBad ? `Permanently deleted ${email.email}.` : `Moved ${email.email} to Bad Records.`);
 }
 
 function reindexActions(key) {
@@ -1343,20 +1540,30 @@ byId('deleteListBtn').addEventListener('click', async () => {
   const list = currentList();
   if (!list) return;
   const count = emailsFor(list).length;
+  const inBad = datasetKey === 'bad';
+  if (!inBad && !badPersistenceReady) {
+    setStatus('Cannot delete: data/badRecords.json could not be loaded, so this list would be lost. Fix or remove that file and restart.', true);
+    return;
+  }
+  const records = `${count} email record${count === 1 ? '' : 's'}`;
   const confirmed = await askConfirm({
-    title: 'Delete this list?',
-    message: `"${list.name}" and its ${count} email record${count === 1 ? '' : 's'} will be permanently removed.`,
-    confirmLabel: 'Delete list',
+    title: inBad ? 'Delete permanently?' : 'Delete this list?',
+    message: inBad
+      ? `"${list.name}" and its ${records} will be removed from Bad Records for good. This can't be undone.`
+      : `"${list.name}" and its ${records} will be removed and moved to Bad Records.`,
+    confirmLabel: inBad ? 'Delete permanently' : 'Delete list',
     kind: 'danger',
     danger: true
   });
   if (!confirmed) return;
+  if (!inBad) moveRecordsToBad(list, emailsFor(list));
   appData.all_sub_lists = appData.all_sub_lists.filter((item) => item.id !== list.id);
   selectedListId = appData.all_sub_lists.length ? appData.all_sub_lists[0].id : null;
   resetEmailForm();
   render();
-  setStatus(`Deleted "${list.name}".`);
+  setStatus(inBad ? `Permanently deleted "${list.name}".` : `Moved "${list.name}" to Bad Records.`);
 });
+byId('restoreListBtn').addEventListener('click', restoreList);
 byId('addEmailBtn').addEventListener('click', () => {
   editingEmailId = null;
   byId('emailForm').reset();
@@ -1476,6 +1683,7 @@ byId('loadBtn').addEventListener('click', async () => {
     const response = await ipcRenderer.invoke('data:open');
     if (response.canceled) return;
     appData = normalizeData(JSON.parse(response.content));
+    mainData = appData;
     const seededActions = initializeActionLibrary();
     applyAppearance();
     activeSection = 'main';
@@ -1490,22 +1698,269 @@ byId('loadBtn').addEventListener('click', async () => {
   }
 });
 
+async function loadBadRecords() {
+  try {
+    const response = await ipcRenderer.invoke('bad:load-local');
+    if (response.found) badData = normalizeData(JSON.parse(response.content));
+    badPersistenceReady = true;
+  } catch (error) {
+    setStatus(`Could not load badRecords.json: ${cleanError(error)}. Deleting is disabled until it is fixed.`, true);
+  }
+}
+
 async function initialize() {
+  await loadBadRecords();
   try {
     const response = await ipcRenderer.invoke('data:load-local');
-    if (response.found) appData = normalizeData(JSON.parse(response.content));
+    if (response.found) {
+      appData = normalizeData(JSON.parse(response.content));
+      mainData = appData;
+    }
     applyAppearance();
     const seededActions = initializeActionLibrary();
     persistenceReady = true;
     selectedListId = appData.all_sub_lists.length ? appData.all_sub_lists[0].id : null;
     render();
-    if (seededActions) setStatus('Loaded the default action library.');
-    else if (response.found) setStatus('Loaded local data.json.');
+    if (!response.found && response.searched) setStatus(`No data.json found, starting empty. Looked in: ${response.searched.join(' | ')}`, true);
+    else if (seededActions) setStatus('Loaded the default action library.');
+    else if (response.found) setStatus(`Loaded ${response.filePath || 'local data.json'}.`);
   } catch (error) {
     applyAppearance();
     render();
-    setStatus(`Could not load local data.json: ${error.message}. Changes will not be autosaved.`, true);
+    setStatus(`Could not load data.json: ${cleanError(error)}. Changes will not be autosaved.`, true);
   }
 }
 
-initialize();
+// ---- App updates (GitHub) ----
+let updateResult = null;
+let updateBusy = false;
+let updateApplied = false;
+
+const cleanError = (error) => String(error && error.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+const isReleaseMode = (result) => Boolean(result && result.mode === 'release');
+const updateAvailable = (result) => Boolean(result && result.configured && !result.error
+  && (isReleaseMode(result) ? result.hasUpdate : result.changes && result.changes.length > 0));
+const formatSize = (bytes) => (bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
+
+function applyUpdateSettingsLayout(info) {
+  const release = info.mode === 'release';
+  byId('updateMode').value = release ? 'release' : 'branch';
+  byId('updateModeField').hidden = Boolean(info.packaged); // an installed build can only use releases
+  byId('updateBranchField').hidden = release;
+  byId('updateVersion').textContent = release
+    ? `Installed version ${info.version}. Checks the latest release on GitHub.`
+    : `Installed version ${info.version}. Checks the ${info.branch || 'main'} branch on GitHub.`;
+}
+
+function renderUpdatePanel() {
+  const result = updateResult;
+  const box = byId('updateResult');
+  const release = isReleaseMode(result);
+  const hasUpdate = updateAvailable(result);
+  byId('updateBadge').hidden = !(hasUpdate && !updateApplied);
+  box.hidden = !result;
+  if (!result) return;
+  const summary = byId('updateSummary');
+  summary.className = 'update-summary';
+  byId('updateFilesBox').hidden = release || !hasUpdate || Boolean(updateApplied);
+  byId('updateNotesBox').hidden = !(release && hasUpdate && !updateApplied && result.release && result.release.notes);
+  byId('applyUpdateBtn').hidden = !(hasUpdate && !updateApplied && !(release && !result.asset));
+  byId('restartBtn').hidden = !updateApplied || release;
+  byId('updateCommit').textContent = '';
+  byId('updateNote').textContent = '';
+
+  if (result.error) {
+    summary.textContent = result.error;
+    summary.classList.add('error');
+    return;
+  }
+  if (!result.configured) {
+    summary.textContent = 'Enter your GitHub repository above to enable updates.';
+    return;
+  }
+
+  if (release) {
+    const info = result.release || {};
+    const when = info.date ? new Date(info.date).toLocaleDateString() : '';
+    byId('updateCommit').textContent = `Latest release on ${result.repo}: ${info.name || result.latest}${when ? `, ${when}` : ''}`;
+    if (updateApplied) {
+      summary.textContent = updateApplied.portable
+        ? `Version ${updateApplied.version} downloaded. The app is closing and starting the new version.`
+        : updateApplied.quitting
+          ? `Installer for version ${updateApplied.version} started. The app will close so it can finish.`
+          : `Installer for version ${updateApplied.version} was downloaded and opened. Install it, then reopen the app.`;
+      summary.classList.add('ok');
+      byId('updateNote').textContent = updateApplied.verified
+        ? 'The file matched GitHub\'s checksum. Your data was not changed.'
+        : 'GitHub did not provide a checksum for this file; its size matched the release.';
+      if (updateApplied.portable) byId('updateNote').textContent += ' The previous .exe was renamed to .old and is deleted automatically after the restart.';
+      if (!updateApplied.launched) byId('updateNote').textContent += ` Saved to ${updateApplied.file}.`;
+      return;
+    }
+    if (!hasUpdate) {
+      summary.textContent = `You're up to date (version ${result.version}).`;
+      summary.classList.add('ok');
+      return;
+    }
+    summary.textContent = `Version ${result.latest} is available (you have ${result.version}).`;
+    byId('updateNotesText').textContent = (result.release && result.release.notes) || '';
+    byId('updateNote').textContent = result.asset
+      ? `Download: ${result.asset.name}${result.asset.size ? ` (${formatSize(result.asset.size)})` : ''}. ${result.portable ? 'The app replaces itself and restarts when the download finishes.' : 'The installer opens when the download finishes.'}`
+      : 'This release has no installer for this system, so it cannot be installed from here.';
+    return;
+  }
+
+  const commit = result.commit;
+  if (commit) {
+    const when = commit.date ? new Date(commit.date).toLocaleString() : '';
+    byId('updateCommit').textContent = `Latest on ${result.repo} (${result.branch}): ${commit.message || 'no message'}${when ? `, ${when}` : ''}`;
+  }
+  if (updateApplied) {
+    summary.textContent = 'Update installed. Restart the app to finish.';
+    summary.classList.add('ok');
+    byId('updateNote').textContent = updateApplied.needsInstall
+      ? 'package.json changed: run "npm install" in the app folder before restarting. '
+      : '';
+    byId('updateNote').textContent += `Replaced files were backed up to ${updateApplied.backupDir}.`;
+    return;
+  }
+  if (!hasUpdate) {
+    summary.textContent = "You're up to date.";
+    summary.classList.add('ok');
+    return;
+  }
+  const count = result.changes.length;
+  summary.textContent = `Update available: ${count} file${count === 1 ? '' : 's'} differ from GitHub.`;
+  byId('updateFileCount').textContent = String(count);
+  const list = byId('updateFiles');
+  list.replaceChildren();
+  result.changes.forEach((change) => {
+    const item = document.createElement('li');
+    const tag = document.createElement('span');
+    tag.className = 'update-tag';
+    tag.textContent = change.status === 'new' ? 'New' : 'Changed';
+    const name = document.createElement('span');
+    name.textContent = change.path;
+    item.append(tag, name);
+    list.appendChild(item);
+  });
+  const notes = [];
+  if (result.needsInstall) notes.push('This update changes package.json, so you will need to run "npm install" afterwards.');
+  if (result.truncated) notes.push('The repository is very large; the file list may be incomplete.');
+  byId('updateNote').textContent = notes.join(' ');
+}
+
+async function loadUpdateInfo() {
+  try {
+    const info = await ipcRenderer.invoke('update:get-config');
+    byId('updateRepo').value = info.repo || '';
+    byId('updateBranch').value = info.branch || 'main';
+    applyUpdateSettingsLayout(info);
+    return info;
+  } catch (error) {
+    return null;
+  }
+}
+
+async function checkForUpdates(silent) {
+  if (updateBusy) return;
+  updateBusy = true;
+  const button = byId('checkUpdateBtn');
+  button.disabled = true;
+  button.textContent = 'Checking…';
+  try {
+    const result = await ipcRenderer.invoke('update:check');
+    updateResult = result;
+    if (silent && !updateAvailable(result)) updateResult = null;
+    if (silent && updateResult) setStatus('A new version is available. Open Settings to update.');
+  } catch (error) {
+    updateResult = silent ? null : { error: `Could not check for updates: ${cleanError(error)}` };
+  } finally {
+    updateBusy = false;
+    button.disabled = false;
+    button.textContent = 'Check for updates';
+    renderUpdatePanel();
+  }
+}
+
+byId('updateMode').addEventListener('change', () => {
+  const release = byId('updateMode').value === 'release';
+  byId('updateBranchField').hidden = release;
+});
+
+byId('saveUpdateSourceBtn').addEventListener('click', async () => {
+  try {
+    const info = await ipcRenderer.invoke('update:set-config', {
+      repo: byId('updateRepo').value,
+      branch: byId('updateBranch').value,
+      mode: byId('updateMode').value
+    });
+    byId('updateRepo').value = info.repo;
+    byId('updateBranch').value = info.branch;
+    applyUpdateSettingsLayout(info);
+    setStatus(info.mode === 'release'
+      ? `Update source saved: ${info.repo} (latest release).`
+      : `Update source saved: ${info.repo} (${info.branch}).`);
+    updateResult = null;
+    updateApplied = false;
+    renderUpdatePanel();
+  } catch (error) {
+    setStatus(cleanError(error), true);
+  }
+});
+byId('checkUpdateBtn').addEventListener('click', () => checkForUpdates(false));
+
+ipcRenderer.on('update:progress', (_event, percent) => {
+  if (updateBusy) byId('applyUpdateBtn').textContent = `Downloading… ${percent}%`;
+});
+
+byId('applyUpdateBtn').addEventListener('click', async () => {
+  if (!updateAvailable(updateResult) || updateBusy) return;
+  const release = isReleaseMode(updateResult);
+  const count = release ? 0 : updateResult.changes.length;
+  const confirmed = await askConfirm(release ? (updateResult.portable ? {
+    title: `Update to version ${updateResult.latest}?`,
+    message: `Version ${updateResult.latest} will be downloaded from ${updateResult.repo} and saved next to this app, replacing it. The app then closes and starts the new version. Your data folder is not touched.`,
+    confirmLabel: 'Download and update'
+  } : {
+    title: `Install version ${updateResult.latest}?`,
+    message: `The installer for version ${updateResult.latest} will be downloaded from ${updateResult.repo} and started. The app closes while it installs. Your saved data is not touched by the download.`,
+    confirmLabel: 'Download and install'
+  }) : {
+    title: 'Update the app?',
+    message: `${count} file${count === 1 ? '' : 's'} will be replaced with the latest version from ${updateResult.repo} (${updateResult.branch}). Your data folder is not touched, and replaced files are backed up first.`,
+    confirmLabel: 'Update now'
+  });
+  if (!confirmed) return;
+  updateBusy = true;
+  byId('applyUpdateBtn').disabled = true;
+  byId('applyUpdateBtn').textContent = release ? 'Downloading…' : 'Updating…';
+  try {
+    const outcome = await ipcRenderer.invoke('update:apply');
+    updateApplied = outcome.updated > 0 ? outcome : false;
+    if (outcome.updated === 0) updateResult = { ...updateResult, changes: [], hasUpdate: false };
+    if (release) {
+      setStatus(outcome.updated > 0
+        ? (outcome.quitting ? 'Installer started. The app will close.' : 'Installer downloaded and opened.')
+        : 'Already up to date.');
+    } else {
+      setStatus(outcome.updated > 0 ? `Updated ${outcome.updated} file${outcome.updated === 1 ? '' : 's'}. Restart to finish.` : 'Already up to date.');
+    }
+  } catch (error) {
+    setStatus(cleanError(error), true);
+  } finally {
+    updateBusy = false;
+    byId('applyUpdateBtn').disabled = false;
+    byId('applyUpdateBtn').textContent = 'Update now';
+    renderUpdatePanel();
+  }
+});
+byId('restartBtn').addEventListener('click', async () => {
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  ipcRenderer.invoke('update:restart');
+});
+
+initialize().then(async () => {
+  const info = await loadUpdateInfo();
+  if (info && info.repo) setTimeout(() => checkForUpdates(true), 2500);
+});
