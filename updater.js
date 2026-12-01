@@ -283,13 +283,56 @@ async function applyUpdate(sender) {
   }
 }
 
-// Puts the new .exe next to the current one, moves the running .exe aside (Windows lets you rename a running
-// file but not overwrite it), starts the new one and closes this one.
+// A running .exe is locked by Windows (the portable launcher, antivirus scans), so the app cannot rename or
+// overwrite itself. Instead: the new .exe is copied next to the current one, a small helper script is started,
+// and this app closes. The script waits until the old .exe is free, moves it aside (".exe.old"), puts the new one
+// in its place and starts it. If it cannot finish, it starts the old version again and writes data/update-log.txt.
+function buildSwapScript({ current, target, staged, old, log, folder }) {
+  const q = (value) => String(value).replace(/%/g, '%%');
+  return [
+    '@echo off',
+    '@chcp 65001 >nul',
+    'setlocal',
+    `set "CUR=${q(current)}"`,
+    `set "NEW=${q(target)}"`,
+    `set "SRC=${q(staged)}"`,
+    `set "OLD=${q(old)}"`,
+    `set "LOG=${q(log)}"`,
+    `set "DIR=${q(folder)}"`,
+    'set /a TRIES=0',
+    ':retry',
+    'set /a TRIES+=1',
+    'if not exist "%CUR%" goto place',
+    'if exist "%OLD%" del /f /q "%OLD%" >nul 2>&1',
+    'move /y "%CUR%" "%OLD%" >nul 2>&1',
+    'if exist "%CUR%" goto again',
+    ':place',
+    'move /y "%SRC%" "%NEW%" >nul 2>&1',
+    'if not exist "%SRC%" goto launch',
+    'if exist "%OLD%" if not exist "%CUR%" move /y "%OLD%" "%CUR%" >nul 2>&1',
+    ':again',
+    'if %TRIES% GEQ 90 goto fail',
+    'ping -n 3 127.0.0.1 >nul',
+    'goto retry',
+    ':launch',
+    'start "" "%NEW%"',
+    '(goto) 2>nul & del "%~f0" & rmdir "%DIR%" >nul 2>&1',
+    ':fail',
+    'echo %date% %time% The update could not replace "%CUR%". The new version is saved as "%SRC%". >> "%LOG%"',
+    'if exist "%CUR%" start "" "%CUR%"',
+    '(goto) 2>nul & del "%~f0" & rmdir "%DIR%" >nul 2>&1',
+    ''
+  ].join('\r\n');
+}
+
 async function installPortable(downloaded, assetName, info) {
   const current = process.env.PORTABLE_EXECUTABLE_FILE;
   const target = path.join(path.dirname(current), path.basename(assetName));
   const staged = `${target}.download`;
   const old = `${current}.old`;
+  const folder = path.dirname(downloaded);
+  const script = path.join(folder, 'apply-update.cmd');
+  const log = path.join(path.dirname(configPath()), 'update-log.txt');
   const rm = (file) => fs.promises.rm(file, { force: true }).catch(() => {});
 
   try {
@@ -299,29 +342,18 @@ async function installPortable(downloaded, assetName, info) {
     throw new Error(`Could not save the new version next to the app (${error.code || error.message}).`);
   }
   try {
-    await rm(old);
-    await fs.promises.rename(current, old);
-  } catch (error) {
-    await rm(staged);
-    throw new Error(`Could not move the current app file aside (${error.code || error.message}).`);
-  }
-  const restore = async () => {
-    await rm(staged);
-    try {
-      if (path.resolve(target).toLowerCase() !== path.resolve(current).toLowerCase()) await rm(target);
-      await fs.promises.rename(old, current);
-    } catch (error) { /* best effort */ }
-  };
-  try {
-    await fs.promises.rename(staged, target);
+    await fs.promises.mkdir(path.dirname(log), { recursive: true });
+    await fs.promises.writeFile(script, buildSwapScript({ current, target, staged, old, log, folder }), 'utf8');
+    // The helper must not inherit the portable launcher's variables, or the new app would think it is the old one.
     const env = { ...process.env };
     Object.keys(env).filter((key) => key.startsWith('PORTABLE_EXECUTABLE_')).forEach((key) => delete env[key]);
-    const child = spawn(target, [], { detached: true, stdio: 'ignore', cwd: path.dirname(target), env });
+    const child = spawn('cmd.exe', ['/d', '/c', script], { detached: true, stdio: 'ignore', windowsHide: true, cwd: os.tmpdir(), env });
     await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
     child.unref();
+    await rm(downloaded);
   } catch (error) {
-    await restore();
-    throw new Error(`Could not start the new version (${error.code || error.message}). The old version was restored.`);
+    await rm(staged);
+    throw new Error(`Could not start the update helper (${error.code || error.message}). Nothing was changed.`);
   }
 
   try {
@@ -333,7 +365,7 @@ async function installPortable(downloaded, assetName, info) {
   } catch (error) { /* the old file just stays until deleted by hand */ }
 
   Object.assign(info, { file: target, launched: true, quitting: true });
-  setTimeout(() => app.quit(), 1500);
+  setTimeout(() => app.quit(), 1000);
   return info;
 }
 
