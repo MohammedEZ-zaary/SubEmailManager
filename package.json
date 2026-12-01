@@ -1,19 +1,43 @@
 {
   "name": "emailsubmanager",
   "version": "1.0.0",
-  "description": "",
+  "description": "Email Sub Manager",
   "main": "main.js",
+  "repository": "https://github.com/MohammedEZ-zaary/SubEmailManager",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
     "start": "electron .",
-    "demo": "node exceljs-demo.js"
+    "demo": "node exceljs-demo.js",
+    "build:portable": "electron-builder --win portable"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "type": "commonjs",
+  "build": {
+    "appId": "com.emailsubmanager.app",
+    "productName": "EmailSubManager",
+    "files": [
+      "**/*",
+      "!data/**",
+      "!update-backups/**",
+      "!exceljs-demo.js"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ]
+    },
+    "portable": {
+      "artifactName": "${productName}-portable.${ext}"
+    }
+  },
   "devDependencies": {
-    "electron": "^45.5.0"
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0"
   },
   "dependencies": {
     "exceljs": "^4.4.0"
