@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, clipboard } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, clipboard , Menu} = require('electron');
 const fs = require('fs');
 const path = require('path');
 const ExcelJS = require('exceljs');
@@ -231,6 +231,7 @@ ipcMain.handle('data:open', async () => {
 // This method will be called when Electron has finished initialization
 app.whenReady().then(() => {
   createWindow();
+  Menu.setApplicationMenu(null);
   // Remove the previous portable .exe that an update renamed (it may still be closing, so wait a bit).
   setTimeout(() => updater.cleanup().catch(() => {}), 10000);
 
