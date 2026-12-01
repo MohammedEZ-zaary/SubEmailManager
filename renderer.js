@@ -75,7 +75,8 @@ let appData = {
     day_two_actions: [],
     day_three_actions: []
   },
-  all_sub_lists: []
+  all_sub_lists: [],
+  workflow_drafts: []
 };
 let mainData = appData;
 let badData = createEmptyData();
@@ -101,6 +102,7 @@ function createEmptyData() {
   return {
     actions: { day_one_actions: [], day_two_actions: [], day_three_actions: [] },
     all_sub_lists: [],
+    workflow_drafts: [],
     action_library_initialized: false,
     appearance: { mode: 'light', accent: '#4169e1' }
   };
@@ -217,7 +219,13 @@ function normalizeData(data) {
     if (ids.has(list.id)) list.id = makeId();
     ids.add(list.id);
   });
-  return { ...data, appearance: normalizeAppearance(data.appearance), actions: normalizedActions, all_sub_lists: lists };
+  return {
+    ...data,
+    appearance: normalizeAppearance(data.appearance),
+    actions: normalizedActions,
+    all_sub_lists: lists,
+    workflow_drafts: normalizeWorkflowDrafts(data.workflow_drafts)
+  };
 }
 
 function normalizeAppearance(appearance) {
@@ -304,7 +312,7 @@ function syncDataset() {
   if (selected) expandedListTags.add(selected.tag.trim() || 'Untagged');
   editingEmailId = null;
   byId('recordFilter').value = '';
-  ['newListPanel', 'emailForm', 'updateRecordsForm', 'assignProxiesForm', 'emailHistoryPanel'].forEach((id) => { byId(id).hidden = true; });
+  ['newListPanel', 'emailForm', 'updateRecordsForm', 'assignProxiesForm', 'removeRecordsForm', 'emailHistoryPanel'].forEach((id) => { byId(id).hidden = true; });
 }
 
 function cloneJson(value) {
@@ -447,10 +455,17 @@ function render() {
   byId('badCountBadge').textContent = String(badCount);
   byId('insightsView').hidden = activeSection !== 'insights';
   byId('settingsView').hidden = activeSection !== 'settings';
+  byId('workflowView').hidden = activeSection !== 'workflow';
 
   const list = currentList();
   byId('welcomePanel').hidden = appData.all_sub_lists.length > 0;
   byId('listWorkspace').hidden = !list;
+  if (activeSection === 'workflow') {
+    byId('pageTitle').textContent = 'WorkFlow';
+    byId('pageSubtitle').textContent = 'Plan which sub lists to work on, move them through the day and log what you did.';
+    renderWorkflow();
+    return;
+  }
   if (activeSection === 'insights') {
     byId('pageTitle').textContent = 'Insights';
     byId('pageSubtitle').textContent = 'Summary of your subscription lists.';
@@ -1423,6 +1438,7 @@ const modalCloseButtons = {
   newListPanel: 'cancelNewListBtn',
   updateRecordsForm: 'cancelUpdateBtn',
   assignProxiesForm: 'cancelAssignProxiesBtn',
+  removeRecordsForm: 'cancelRemoveRecordsBtn',
   emailForm: 'cancelEmailBtn',
   emailHistoryPanel: 'closeEmailHistoryBtn'
 };
@@ -1494,6 +1510,18 @@ byId('cancelAssignProxiesBtn').addEventListener('click', () => {
   byId('assignProxiesForm').hidden = true;
 });
 byId('assignProxiesForm').addEventListener('submit', assignProxiesToCurrentList);
+byId('removeRecordsBtn').addEventListener('click', () => {
+  resetEmailForm();
+  byId('updateRecordsForm').hidden = true;
+  byId('assignProxiesForm').hidden = true;
+  byId('removeRecordsForm').hidden = false;
+  byId('removeRecordsRows').focus();
+});
+byId('cancelRemoveRecordsBtn').addEventListener('click', () => {
+  byId('removeRecordsForm').reset();
+  byId('removeRecordsForm').hidden = true;
+});
+byId('removeRecordsForm').addEventListener('submit', removeRecordsFromList);
 byId('updateFormat').addEventListener('change', (event) => {
   byId('updateRows').placeholder = event.target.value === 'excel'
     ? 'Paste rows copied from Excel (columns separated by tabs)'
@@ -1737,35 +1765,25 @@ let updateBusy = false;
 let updateApplied = false;
 
 const cleanError = (error) => String(error && error.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
-const isReleaseMode = (result) => Boolean(result && result.mode === 'release');
-const updateAvailable = (result) => Boolean(result && result.configured && !result.error
-  && (isReleaseMode(result) ? result.hasUpdate : result.changes && result.changes.length > 0));
+const updateAvailable = (result) => Boolean(result && result.configured && !result.error && result.hasUpdate);
 const formatSize = (bytes) => (bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
 
 function applyUpdateSettingsLayout(info) {
-  const release = info.mode === 'release';
-  byId('updateMode').value = release ? 'release' : 'branch';
-  byId('updateModeField').hidden = Boolean(info.packaged); // an installed build can only use releases
-  byId('updateBranchField').hidden = release;
-  byId('updateVersion').textContent = release
-    ? `Installed version ${info.version}. Checks the latest release on GitHub.`
-    : `Installed version ${info.version}. Checks the ${info.branch || 'main'} branch on GitHub.`;
+  byId('updateVersion').textContent = `Installed version ${info.version}. Checks the latest release on GitHub.`
+    + (info.portable ? '' : ' Updating from inside the app only works in the portable .exe.');
 }
 
 function renderUpdatePanel() {
   const result = updateResult;
   const box = byId('updateResult');
-  const release = isReleaseMode(result);
   const hasUpdate = updateAvailable(result);
   byId('updateBadge').hidden = !(hasUpdate && !updateApplied);
   box.hidden = !result;
   if (!result) return;
   const summary = byId('updateSummary');
   summary.className = 'update-summary';
-  byId('updateFilesBox').hidden = release || !hasUpdate || Boolean(updateApplied);
-  byId('updateNotesBox').hidden = !(release && hasUpdate && !updateApplied && result.release && result.release.notes);
-  byId('applyUpdateBtn').hidden = !(hasUpdate && !updateApplied && !(release && !result.asset));
-  byId('restartBtn').hidden = !updateApplied || release;
+  byId('updateNotesBox').hidden = !(hasUpdate && !updateApplied && result.release && result.release.notes);
+  byId('applyUpdateBtn').hidden = !(hasUpdate && !updateApplied && result.asset && result.portable);
   byId('updateCommit').textContent = '';
   byId('updateNote').textContent = '';
 
@@ -1779,82 +1797,34 @@ function renderUpdatePanel() {
     return;
   }
 
-  if (release) {
-    const info = result.release || {};
-    const when = info.date ? new Date(info.date).toLocaleDateString() : '';
-    byId('updateCommit').textContent = `Latest release on ${result.repo}: ${info.name || result.latest}${when ? `, ${when}` : ''}`;
-    if (updateApplied) {
-      summary.textContent = updateApplied.portable
-        ? `Version ${updateApplied.version} downloaded. The app is closing and starting the new version.`
-        : updateApplied.quitting
-          ? `Installer for version ${updateApplied.version} started. The app will close so it can finish.`
-          : `Installer for version ${updateApplied.version} was downloaded and opened. Install it, then reopen the app.`;
-      summary.classList.add('ok');
-      byId('updateNote').textContent = updateApplied.verified
-        ? 'The file matched GitHub\'s checksum. Your data was not changed.'
-        : 'GitHub did not provide a checksum for this file; its size matched the release.';
-      if (updateApplied.portable) byId('updateNote').textContent += ' The previous .exe was renamed to .old and is deleted automatically after the restart.';
-      if (!updateApplied.launched) byId('updateNote').textContent += ` Saved to ${updateApplied.file}.`;
-      return;
-    }
-    if (!hasUpdate) {
-      summary.textContent = `You're up to date (version ${result.version}).`;
-      summary.classList.add('ok');
-      return;
-    }
-    summary.textContent = `Version ${result.latest} is available (you have ${result.version}).`;
-    byId('updateNotesText').textContent = (result.release && result.release.notes) || '';
-    byId('updateNote').textContent = result.asset
-      ? `Download: ${result.asset.name}${result.asset.size ? ` (${formatSize(result.asset.size)})` : ''}. ${result.portable ? 'The app replaces itself and restarts when the download finishes.' : 'The installer opens when the download finishes.'}`
-      : 'This release has no installer for this system, so it cannot be installed from here.';
-    return;
-  }
-
-  const commit = result.commit;
-  if (commit) {
-    const when = commit.date ? new Date(commit.date).toLocaleString() : '';
-    byId('updateCommit').textContent = `Latest on ${result.repo} (${result.branch}): ${commit.message || 'no message'}${when ? `, ${when}` : ''}`;
-  }
+  const release = result.release || {};
+  const when = release.date ? new Date(release.date).toLocaleDateString() : '';
+  byId('updateCommit').textContent = `Latest release on ${result.repo}: ${release.name || result.latest}${when ? `, ${when}` : ''}`;
   if (updateApplied) {
-    summary.textContent = 'Update installed. Restart the app to finish.';
+    summary.textContent = `Version ${updateApplied.version} downloaded. The app is closing and starting the new version.`;
     summary.classList.add('ok');
-    byId('updateNote').textContent = updateApplied.needsInstall
-      ? 'package.json changed: run "npm install" in the app folder before restarting. '
-      : '';
-    byId('updateNote').textContent += `Replaced files were backed up to ${updateApplied.backupDir}.`;
+    byId('updateNote').textContent = (updateApplied.verified
+      ? 'The file matched GitHub\'s checksum. '
+      : 'GitHub did not provide a checksum for this file; its size matched the release. ')
+      + 'Your data was not changed. The previous .exe was renamed to .old and is deleted automatically after the restart.';
     return;
   }
   if (!hasUpdate) {
-    summary.textContent = "You're up to date.";
+    summary.textContent = `You're up to date (version ${result.version}).`;
     summary.classList.add('ok');
     return;
   }
-  const count = result.changes.length;
-  summary.textContent = `Update available: ${count} file${count === 1 ? '' : 's'} differ from GitHub.`;
-  byId('updateFileCount').textContent = String(count);
-  const list = byId('updateFiles');
-  list.replaceChildren();
-  result.changes.forEach((change) => {
-    const item = document.createElement('li');
-    const tag = document.createElement('span');
-    tag.className = 'update-tag';
-    tag.textContent = change.status === 'new' ? 'New' : 'Changed';
-    const name = document.createElement('span');
-    name.textContent = change.path;
-    item.append(tag, name);
-    list.appendChild(item);
-  });
-  const notes = [];
-  if (result.needsInstall) notes.push('This update changes package.json, so you will need to run "npm install" afterwards.');
-  if (result.truncated) notes.push('The repository is very large; the file list may be incomplete.');
-  byId('updateNote').textContent = notes.join(' ');
+  summary.textContent = `Version ${result.latest} is available (you have ${result.version}).`;
+  byId('updateNotesText').textContent = release.notes || '';
+  if (!result.asset) byId('updateNote').textContent = 'This release has no .exe file attached, so it cannot be installed from here.';
+  else if (!result.portable) byId('updateNote').textContent = 'Updating from inside the app only works in the portable .exe. Download the new version from GitHub instead.';
+  else byId('updateNote').textContent = `Download: ${result.asset.name}${result.asset.size ? ` (${formatSize(result.asset.size)})` : ''}. The app replaces itself and restarts when the download finishes.`;
 }
 
 async function loadUpdateInfo() {
   try {
     const info = await ipcRenderer.invoke('update:get-config');
     byId('updateRepo').value = info.repo || '';
-    byId('updateBranch').value = info.branch || 'main';
     applyUpdateSettingsLayout(info);
     return info;
   } catch (error) {
@@ -1883,24 +1853,12 @@ async function checkForUpdates(silent) {
   }
 }
 
-byId('updateMode').addEventListener('change', () => {
-  const release = byId('updateMode').value === 'release';
-  byId('updateBranchField').hidden = release;
-});
-
 byId('saveUpdateSourceBtn').addEventListener('click', async () => {
   try {
-    const info = await ipcRenderer.invoke('update:set-config', {
-      repo: byId('updateRepo').value,
-      branch: byId('updateBranch').value,
-      mode: byId('updateMode').value
-    });
+    const info = await ipcRenderer.invoke('update:set-config', { repo: byId('updateRepo').value });
     byId('updateRepo').value = info.repo;
-    byId('updateBranch').value = info.branch;
     applyUpdateSettingsLayout(info);
-    setStatus(info.mode === 'release'
-      ? `Update source saved: ${info.repo} (latest release).`
-      : `Update source saved: ${info.repo} (${info.branch}).`);
+    setStatus(`Update source saved: ${info.repo}.`);
     updateResult = null;
     updateApplied = false;
     renderUpdatePanel();
@@ -1916,36 +1874,20 @@ ipcRenderer.on('update:progress', (_event, percent) => {
 
 byId('applyUpdateBtn').addEventListener('click', async () => {
   if (!updateAvailable(updateResult) || updateBusy) return;
-  const release = isReleaseMode(updateResult);
-  const count = release ? 0 : updateResult.changes.length;
-  const confirmed = await askConfirm(release ? (updateResult.portable ? {
+  const confirmed = await askConfirm({
     title: `Update to version ${updateResult.latest}?`,
     message: `Version ${updateResult.latest} will be downloaded from ${updateResult.repo} and saved next to this app, replacing it. The app then closes and starts the new version. Your data folder is not touched.`,
     confirmLabel: 'Download and update'
-  } : {
-    title: `Install version ${updateResult.latest}?`,
-    message: `The installer for version ${updateResult.latest} will be downloaded from ${updateResult.repo} and started. The app closes while it installs. Your saved data is not touched by the download.`,
-    confirmLabel: 'Download and install'
-  }) : {
-    title: 'Update the app?',
-    message: `${count} file${count === 1 ? '' : 's'} will be replaced with the latest version from ${updateResult.repo} (${updateResult.branch}). Your data folder is not touched, and replaced files are backed up first.`,
-    confirmLabel: 'Update now'
   });
   if (!confirmed) return;
   updateBusy = true;
   byId('applyUpdateBtn').disabled = true;
-  byId('applyUpdateBtn').textContent = release ? 'Downloading…' : 'Updating…';
+  byId('applyUpdateBtn').textContent = 'Downloading…';
   try {
     const outcome = await ipcRenderer.invoke('update:apply');
     updateApplied = outcome.updated > 0 ? outcome : false;
-    if (outcome.updated === 0) updateResult = { ...updateResult, changes: [], hasUpdate: false };
-    if (release) {
-      setStatus(outcome.updated > 0
-        ? (outcome.quitting ? 'Installer started. The app will close.' : 'Installer downloaded and opened.')
-        : 'Already up to date.');
-    } else {
-      setStatus(outcome.updated > 0 ? `Updated ${outcome.updated} file${outcome.updated === 1 ? '' : 's'}. Restart to finish.` : 'Already up to date.');
-    }
+    if (outcome.updated === 0) updateResult = { ...updateResult, hasUpdate: false };
+    setStatus(outcome.updated > 0 ? 'Update downloaded. The app will close and start the new version.' : 'Already up to date.');
   } catch (error) {
     setStatus(cleanError(error), true);
   } finally {
@@ -1955,10 +1897,662 @@ byId('applyUpdateBtn').addEventListener('click', async () => {
     renderUpdatePanel();
   }
 });
-byId('restartBtn').addEventListener('click', async () => {
-  await new Promise((resolve) => setTimeout(resolve, 500));
-  ipcRenderer.invoke('update:restart');
-});
+
+async function removeRecordsFromList(event) {
+  event.preventDefault();
+  const list = currentList();
+  if (!list || datasetKey === 'bad') return;
+  if (!badPersistenceReady) {
+    setStatus('Cannot move records: data/badRecords.json could not be loaded, so they would be lost. Fix or remove that file and restart.', true);
+    return;
+  }
+
+  // Only the email column is read, so "email", "email;password" and full rows all work.
+  const pastedEmails = dataUtils.extractEmailsForRemoval(byId('removeRecordsRows').value);
+  if (pastedEmails.length === 0) {
+    setStatus('Paste at least one valid email address to remove.', true);
+    return;
+  }
+
+  const wanted = new Set(pastedEmails);
+  const normalizeEmail = (record) => String(record.email || '').trim().toLowerCase();
+  const currentEmails = emailsFor(list);
+  const toRemove = currentEmails.filter((record) => wanted.has(normalizeEmail(record)));
+  if (toRemove.length === 0) {
+    setStatus(`None of the ${pastedEmails.length} pasted email${pastedEmails.length === 1 ? '' : 's'} were found in "${list.name}".`, true);
+    return;
+  }
+  const found = new Set(toRemove.map(normalizeEmail));
+  const notFound = pastedEmails.filter((email) => !found.has(email));
+
+  const confirmed = await askConfirm({
+    title: 'Move matched records to Bad Records?',
+    message: `${toRemove.length} record${toRemove.length === 1 ? '' : 's'} in "${list.name}" match the ${pastedEmails.length} unique email${pastedEmails.length === 1 ? '' : 's'} you pasted and will be moved to Bad Records.`
+      + (notFound.length ? ` ${notFound.length} pasted email${notFound.length === 1 ? ' was' : 's were'} not found in this list and will be ignored.` : ''),
+    confirmLabel: 'Move to Bad Records',
+    kind: 'danger',
+    danger: true
+  });
+  if (!confirmed) return;
+
+  moveRecordsToBad(list, toRemove);
+  const removedIds = new Set(toRemove.map((record) => record.id));
+  list.data.email_list = currentEmails.filter((record) => !removedIds.has(record.id));
+  updateListMetadata(list);
+  byId('removeRecordsForm').reset();
+  byId('removeRecordsForm').hidden = true;
+  render();
+  setStatus(`Moved ${toRemove.length} record${toRemove.length === 1 ? '' : 's'} to Bad Records${notFound.length ? ` (${notFound.length} not found)` : ''}.`);
+}
+
+// ---- Workflow (drafts, board, daily action log) ----
+// Drafts live in data.json under "workflow_drafts". A list's "id" is not saved to disk, so drafts point at
+// lists through a stable "workflow_id" that is added to the list the first time the Workflow page sees it.
+const workflowColumns = [
+  { key: 'queue', label: 'Pre Action Queue', short: 'Queue', hint: 'Sub lists you are going to work on.' },
+  { key: 'working', label: 'Working On', short: 'Working', hint: 'Click a sub list to draft notes and log actions.' },
+  { key: 'done', label: 'Done Action', short: 'Done', hint: 'Sub lists you have finished.' }
+];
+let workflowDraftId = null;
+let workflowSelectedKey = null;
+let workflowDrag = null;
+let workflowSourceFilter = '';
+const workflowCollapsedTags = new Set();
+
+const todayDate = () => now().slice(0, 10);
+
+function normalizeWorkflowActions(actions) {
+  return (Array.isArray(actions) ? actions : [])
+    .map((item) => (item && typeof item === 'object'
+      ? { group: String(item.group || ''), action: String(item.action || '').trim() }
+      : null))
+    .filter((item) => item && item.action);
+}
+
+function normalizeWorkflowDrafts(drafts) {
+  if (!Array.isArray(drafts)) return [];
+  const usedIds = new Set();
+  return drafts.filter((draft) => draft && typeof draft === 'object').map((draft) => {
+    const keys = new Set();
+    const items = [];
+    (Array.isArray(draft.items) ? draft.items : []).forEach((item) => {
+      if (!item || typeof item !== 'object' || !item.list_id || keys.has(String(item.list_id))) return;
+      keys.add(String(item.list_id));
+      items.push({
+        list_id: String(item.list_id),
+        list_name: String(item.list_name || ''),
+        list_tag: String(item.list_tag || ''),
+        column: workflowColumns.some((column) => column.key === item.column) ? item.column : 'queue'
+      });
+    });
+    const entries = {};
+    if (draft.entries && typeof draft.entries === 'object') {
+      Object.keys(draft.entries).forEach((key) => {
+        const entry = draft.entries[key];
+        if (!entry || typeof entry !== 'object') return;
+        entries[key] = {
+          notes: String(entry.notes || ''),
+          selected: normalizeWorkflowActions(entry.selected),
+          logs: (Array.isArray(entry.logs) ? entry.logs : []).filter((log) => log && typeof log === 'object').map((log) => ({
+            date: String(log.date || ''),
+            saved_at: String(log.saved_at || ''),
+            notes: String(log.notes || ''),
+            actions: normalizeWorkflowActions(log.actions)
+          }))
+        };
+      });
+    }
+    let id = String(draft.id || makeId());
+    if (usedIds.has(id)) id = makeId();
+    usedIds.add(id);
+    const created = String(draft.created_at || now());
+    return {
+      id,
+      name: String(draft.name || 'Untitled workflow'),
+      created_at: created,
+      updated_at: String(draft.updated_at || created),
+      items,
+      entries
+    };
+  });
+}
+
+function workflowDrafts() {
+  if (!Array.isArray(mainData.workflow_drafts)) mainData.workflow_drafts = [];
+  return mainData.workflow_drafts;
+}
+const currentDraft = () => workflowDrafts().find((draft) => draft.id === workflowDraftId) || null;
+function listWorkflowKey(list) {
+  if (!list.workflow_id) list.workflow_id = makeId();
+  return list.workflow_id;
+}
+const findListByKey = (key) => mainData.all_sub_lists.find((list) => list.workflow_id === key) || null;
+function workflowEntry(draft, key) {
+  if (!draft.entries[key]) draft.entries[key] = { notes: '', selected: [], logs: [] };
+  return draft.entries[key];
+}
+function touchDraft(draft) {
+  draft.updated_at = now();
+  scheduleAutosave();
+}
+const formatDraftDate = (value) => String(value || '').slice(0, 16);
+
+function wfEl(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+function wfButton(label, className, onClick, title) {
+  const button = wfEl('button', className, label);
+  button.type = 'button';
+  if (title) {
+    button.title = title;
+    button.setAttribute('aria-label', title);
+  }
+  button.addEventListener('click', (event) => {
+    event.stopPropagation();
+    onClick(event);
+  });
+  return button;
+}
+
+async function createWorkflowDraft() {
+  const name = await askText({
+    title: 'New workflow draft',
+    message: 'Give it a name. The creation date is saved with it so you can come back to it later.',
+    inputLabel: 'Draft name',
+    inputValue: `Workflow ${todayDate()}`,
+    confirmLabel: 'Create draft'
+  });
+  if (name === null) return;
+  const stamp = now();
+  const draft = {
+    id: makeId(),
+    name: name.trim() || `Workflow ${todayDate()}`,
+    created_at: stamp,
+    updated_at: stamp,
+    items: [],
+    entries: {}
+  };
+  workflowDrafts().unshift(draft);
+  workflowDraftId = draft.id;
+  workflowSelectedKey = null;
+  render();
+  setStatus(`Created workflow draft "${draft.name}".`);
+}
+
+async function renameWorkflowDraft(draft) {
+  const name = await askText({
+    title: 'Rename workflow draft',
+    inputLabel: 'Draft name',
+    inputValue: draft.name,
+    confirmLabel: 'Save name'
+  });
+  if (name === null || !name.trim()) return;
+  draft.name = name.trim();
+  touchDraft(draft);
+  render();
+}
+
+async function deleteWorkflowDraft(draft) {
+  const confirmed = await askConfirm({
+    title: 'Delete this workflow draft?',
+    message: `"${draft.name}" and all notes and action logs saved inside it will be removed. Your sub lists are not affected.`,
+    confirmLabel: 'Delete draft',
+    kind: 'danger',
+    danger: true
+  });
+  if (!confirmed) return;
+  mainData.workflow_drafts = workflowDrafts().filter((item) => item.id !== draft.id);
+  workflowDraftId = null;
+  workflowSelectedKey = null;
+  render();
+  setStatus(`Deleted workflow draft "${draft.name}".`);
+}
+
+// Puts a sub list into a column; beforeKey inserts it ahead of that card.
+function workflowPlace(draft, key, columnKey, beforeKey) {
+  let item = draft.items.find((entry) => entry.list_id === key);
+  if (!item) {
+    const list = findListByKey(key);
+    if (!list) return;
+    item = { list_id: key, list_name: list.name, list_tag: list.tag, column: columnKey };
+  } else {
+    draft.items = draft.items.filter((entry) => entry !== item);
+  }
+  item.column = columnKey;
+  const at = beforeKey && beforeKey !== key ? draft.items.findIndex((entry) => entry.list_id === beforeKey) : -1;
+  if (at >= 0) draft.items.splice(at, 0, item);
+  else draft.items.push(item);
+  touchDraft(draft);
+  render();
+}
+
+function workflowStep(draft, key, delta) {
+  const item = draft.items.find((entry) => entry.list_id === key);
+  if (!item) return;
+  const index = workflowColumns.findIndex((column) => column.key === item.column) + delta;
+  if (index < 0 || index >= workflowColumns.length) return;
+  workflowPlace(draft, key, workflowColumns[index].key, null);
+}
+
+function workflowRemove(draft, key) {
+  draft.items = draft.items.filter((entry) => entry.list_id !== key);
+  if (workflowSelectedKey === key) workflowSelectedKey = null;
+  touchDraft(draft);
+  render();
+}
+
+function renderWorkflow() {
+  const root = byId('workflowView');
+  root.replaceChildren();
+  mainData.all_sub_lists.forEach(listWorkflowKey);
+  const drafts = workflowDrafts();
+  if (!drafts.some((draft) => draft.id === workflowDraftId)) {
+    workflowDraftId = drafts.length ? drafts[0].id : null;
+    workflowSelectedKey = null;
+  }
+  const draft = currentDraft();
+
+  // Drafts bar
+  const bar = wfEl('section', 'panel wf-drafts');
+  const heading = wfEl('div', 'panel-heading');
+  const headingText = wfEl('div');
+  headingText.append(
+    wfEl('h2', '', 'Workflow drafts'),
+    wfEl('p', 'panel-hint', 'Every draft keeps its name and date, so you can reopen it any day to check what you did.')
+  );
+  heading.append(headingText, wfButton('＋ Create new workflow draft', 'button button-primary', createWorkflowDraft));
+  bar.appendChild(heading);
+  if (drafts.length === 0) {
+    const empty = wfEl('div', 'empty-state');
+    empty.append(wfEl('strong', '', 'No workflow drafts yet'), wfEl('span', '', 'Create a draft, pick the sub lists you will work on and move them through the three columns.'));
+    bar.appendChild(empty);
+    root.appendChild(bar);
+    return;
+  }
+  const strip = wfEl('div', 'wf-draft-strip');
+  drafts.forEach((item) => {
+    const chip = wfEl('button', `wf-draft-chip${item.id === workflowDraftId ? ' active' : ''}`);
+    chip.type = 'button';
+    chip.append(
+      wfEl('span', 'wf-draft-name', item.name),
+      wfEl('span', 'wf-draft-meta', `Created ${formatDraftDate(item.created_at)}`),
+      wfEl('span', 'wf-draft-meta', `${item.items.length} sub list${item.items.length === 1 ? '' : 's'}`)
+    );
+    chip.addEventListener('click', () => {
+      workflowDraftId = item.id;
+      workflowSelectedKey = null;
+      render();
+    });
+    strip.appendChild(chip);
+  });
+  bar.appendChild(strip);
+  root.appendChild(bar);
+
+  // Selected draft header
+  const header = wfEl('div', 'panel-heading');
+  const title = wfEl('div');
+  title.append(
+    wfEl('h2', '', draft.name),
+    wfEl('p', 'panel-hint', `Created ${formatDraftDate(draft.created_at)} · last changed ${formatDraftDate(draft.updated_at)}`)
+  );
+  const headerActions = wfEl('div', 'list-details-actions');
+  headerActions.append(
+    wfButton('Rename', 'button button-quiet', () => renameWorkflowDraft(draft)),
+    wfButton('Delete draft', 'button button-quiet button-danger', () => deleteWorkflowDraft(draft))
+  );
+  header.append(title, headerActions);
+  root.appendChild(header);
+
+  // Source panel + board
+  const layout = wfEl('div', 'wf-layout');
+  layout.append(buildWorkflowSource(draft), buildWorkflowBoard(draft));
+  root.appendChild(layout);
+  root.appendChild(buildWorkflowDetail(draft));
+}
+
+function buildWorkflowSource(draft) {
+  const panel = wfEl('section', 'panel wf-source');
+  const heading = wfEl('div', 'panel-heading');
+  const text = wfEl('div');
+  text.append(wfEl('h2', '', 'Sub lists'), wfEl('p', 'panel-hint', 'Drag a sub list into a column, or press ＋ to add it to the queue.'));
+  heading.appendChild(text);
+  const search = wfEl('input', 'list-search');
+  search.type = 'search';
+  search.placeholder = 'Filter sub lists or tags…';
+  search.setAttribute('aria-label', 'Filter sub lists');
+  search.value = workflowSourceFilter;
+  const container = wfEl('div', 'wf-source-list');
+  search.addEventListener('input', () => {
+    workflowSourceFilter = search.value;
+    fillWorkflowSource(container, draft);
+  });
+  panel.append(heading, search, container);
+  fillWorkflowSource(container, draft);
+  return panel;
+}
+
+function fillWorkflowSource(container, draft) {
+  container.replaceChildren();
+  const filter = workflowSourceFilter.trim().toLowerCase();
+  const groups = new Map();
+  mainData.all_sub_lists.forEach((list) => {
+    const tag = list.tag.trim() || 'Untagged';
+    if (filter && !list.name.toLowerCase().includes(filter) && !tag.toLowerCase().includes(filter)) return;
+    if (!groups.has(tag)) groups.set(tag, []);
+    groups.get(tag).push(list);
+  });
+  if (groups.size === 0) {
+    container.appendChild(wfEl('div', 'wf-empty', mainData.all_sub_lists.length ? 'No sub lists match the filter.' : 'No sub lists yet. Create lists in Main first.'));
+    return;
+  }
+  groups.forEach((lists, tag) => {
+    const details = wfEl('details', 'wf-tag-group');
+    details.open = Boolean(filter) || !workflowCollapsedTags.has(tag);
+    details.addEventListener('toggle', () => {
+      if (filter) return;
+      if (details.open) workflowCollapsedTags.delete(tag);
+      else workflowCollapsedTags.add(tag);
+    });
+    details.appendChild(wfEl('summary', '', `${tag} (${lists.length})`));
+    lists.forEach((list) => {
+      const key = listWorkflowKey(list);
+      const placed = draft.items.find((entry) => entry.list_id === key);
+      const chip = wfEl('div', `wf-chip${placed ? ' in-draft' : ''}`);
+      chip.append(wfEl('span', 'wf-chip-name', list.name), wfEl('span', 'list-count', String(emailsFor(list).length)));
+      chip.title = list.name;
+      if (placed) {
+        chip.appendChild(wfEl('span', 'wf-badge wf-badge-info', workflowColumns.find((column) => column.key === placed.column).short));
+      } else {
+        chip.draggable = true;
+        chip.addEventListener('dragstart', (event) => {
+          workflowDrag = { key };
+          chip.classList.add('dragging');
+          event.dataTransfer.effectAllowed = 'move';
+          event.dataTransfer.setData('text/plain', key);
+        });
+        chip.addEventListener('dragend', endWorkflowDrag);
+        chip.appendChild(wfButton('＋', 'button button-quiet icon-btn', () => workflowPlace(draft, key, 'queue', null), `Add ${list.name} to the queue`));
+      }
+      details.appendChild(chip);
+    });
+    container.appendChild(details);
+  });
+}
+
+function endWorkflowDrag() {
+  workflowDrag = null;
+  document.querySelectorAll('.wf-col.drop-active, .dragging').forEach((node) => node.classList.remove('drop-active', 'dragging'));
+}
+
+function buildWorkflowBoard(draft) {
+  const board = wfEl('div', 'wf-board');
+  const today = todayDate();
+  workflowColumns.forEach((column, columnIndex) => {
+    const section = wfEl('section', 'wf-col');
+    const items = draft.items.filter((item) => item.column === column.key);
+    const head = wfEl('div', 'wf-col-head');
+    head.append(wfEl('h3', '', column.label), wfEl('span', 'list-count', String(items.length)));
+    section.append(head, wfEl('p', 'wf-col-hint', column.hint));
+    const body = wfEl('div', 'wf-col-body');
+    if (items.length === 0) body.appendChild(wfEl('div', 'wf-empty', 'Drop a sub list here'));
+
+    items.forEach((item) => {
+      const list = findListByKey(item.list_id);
+      const entry = draft.entries[item.list_id];
+      const card = wfEl('div', `wf-card${item.list_id === workflowSelectedKey ? ' selected' : ''}`);
+      card.draggable = true;
+      card.tabIndex = 0;
+      const handle = wfEl('span', 'drag-handle', '⠿');
+      const textBox = wfEl('div', 'wf-card-body');
+      const name = list ? list.name : (item.list_name || 'Missing list');
+      const tag = list ? list.tag : item.list_tag;
+      textBox.append(
+        wfEl('span', 'wf-card-name', name),
+        wfEl('span', 'wf-card-meta', `${tag.trim() || 'Untagged'}${list ? ` · ${emailsFor(list).length} records` : ''}`)
+      );
+      if (!list) textBox.appendChild(wfEl('span', 'wf-badge wf-badge-warn', 'Not in Main'));
+      else if (entry && entry.logs.some((log) => log.date === today)) textBox.appendChild(wfEl('span', 'wf-badge', '✓ Logged today'));
+      const tools = wfEl('div', 'wf-card-tools');
+      const back = wfButton('◂', 'action-remove', () => workflowStep(draft, item.list_id, -1), 'Move to the previous column');
+      const forward = wfButton('▸', 'action-remove', () => workflowStep(draft, item.list_id, 1), 'Move to the next column');
+      back.disabled = columnIndex === 0;
+      forward.disabled = columnIndex === workflowColumns.length - 1;
+      tools.append(back, forward, wfButton('×', 'action-remove', () => workflowRemove(draft, item.list_id), 'Remove from this draft'));
+      card.append(handle, textBox, tools);
+
+      card.addEventListener('click', () => {
+        workflowSelectedKey = item.list_id;
+        render();
+        const detail = byId('wfDetail');
+        if (detail) detail.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      });
+      card.addEventListener('keydown', (event) => {
+        if (event.target === card && (event.key === 'Enter' || event.key === ' ')) {
+          event.preventDefault();
+          card.click();
+        }
+      });
+      card.addEventListener('dragstart', (event) => {
+        workflowDrag = { key: item.list_id };
+        card.classList.add('dragging');
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData('text/plain', item.list_id);
+      });
+      card.addEventListener('dragend', endWorkflowDrag);
+      card.addEventListener('dragover', (event) => {
+        if (workflowDrag) event.preventDefault();
+      });
+      card.addEventListener('drop', (event) => {
+        if (!workflowDrag) return;
+        event.preventDefault();
+        event.stopPropagation();
+        workflowPlace(draft, workflowDrag.key, column.key, item.list_id);
+      });
+      body.appendChild(card);
+    });
+
+    section.appendChild(body);
+    section.addEventListener('dragover', (event) => {
+      if (!workflowDrag) return;
+      event.preventDefault();
+      section.classList.add('drop-active');
+    });
+    section.addEventListener('dragleave', (event) => {
+      if (!section.contains(event.relatedTarget)) section.classList.remove('drop-active');
+    });
+    section.addEventListener('drop', (event) => {
+      if (!workflowDrag) return;
+      event.preventDefault();
+      workflowPlace(draft, workflowDrag.key, column.key, null);
+    });
+    board.appendChild(section);
+  });
+  return board;
+}
+
+function buildWorkflowDetail(draft) {
+  const panel = wfEl('section', 'panel wf-detail');
+  panel.id = 'wfDetail';
+  const item = draft.items.find((entry) => entry.list_id === workflowSelectedKey);
+  if (!item) {
+    const empty = wfEl('div', 'empty-state');
+    empty.append(wfEl('strong', '', 'No sub list selected'), wfEl('span', '', 'Move a sub list to Working On, then click it to write notes and record the actions you did.'));
+    panel.appendChild(empty);
+    return panel;
+  }
+
+  const key = item.list_id;
+  const list = findListByKey(key);
+  const entry = workflowEntry(draft, key);
+  const editable = item.column === 'working';
+  const column = workflowColumns.find((col) => col.key === item.column);
+
+  const heading = wfEl('div', 'panel-heading');
+  const title = wfEl('div');
+  title.append(
+    wfEl('h2', '', list ? list.name : (item.list_name || 'Missing list')),
+    wfEl('p', 'panel-hint', `${(list ? list.tag : item.list_tag).trim() || 'Untagged'}${list ? ` · ${emailsFor(list).length} email records` : ' · this list is no longer in Main'}`)
+  );
+  heading.append(title, wfEl('span', 'wf-badge wf-badge-info', column.label));
+  panel.appendChild(heading);
+  if (!editable) {
+    panel.appendChild(wfEl('p', 'email-detail-note', 'Move this sub list to "Working On" to draft notes and log actions. Saved days stay visible below.'));
+  }
+
+  const notesField = wfEl('div', 'field field-full');
+  const notesLabel = wfEl('label', '', 'Draft notes');
+  notesLabel.htmlFor = 'wfNotes';
+  const notes = wfEl('textarea', 'wf-notes');
+  notes.id = 'wfNotes';
+  notes.placeholder = 'Write whatever you need: what you did, problems, accounts to revisit…';
+  notes.value = entry.notes;
+  notes.disabled = !editable;
+  notes.addEventListener('input', () => {
+    entry.notes = notes.value;
+    touchDraft(draft);
+  });
+  notesField.append(notesLabel, notes);
+  panel.appendChild(notesField);
+
+  const actionsHeading = wfEl('div', 'panel-heading wf-actions-heading');
+  const actionsText = wfEl('div');
+  actionsText.append(wfEl('h2', '', 'Actions done'), wfEl('p', 'panel-hint', 'Tick the actions you finished. They come from the action library (Day one / two / three).'));
+  actionsHeading.appendChild(actionsText);
+  panel.appendChild(actionsHeading);
+
+  const assigned = list ? list.actions : [];
+  const groupsBox = wfEl('div', 'wf-action-groups');
+  actionGroups.forEach((group) => {
+    const box = wfEl('div', 'action-group');
+    box.appendChild(wfEl('h3', '', group.label));
+    const library = mainData.actions[group.key] || [];
+    if (library.length === 0) box.appendChild(wfEl('span', 'muted', 'No actions in the library.'));
+    library.forEach((libraryAction) => {
+      const label = wfEl('label', 'wf-check');
+      const box2 = document.createElement('input');
+      box2.type = 'checkbox';
+      box2.disabled = !editable;
+      box2.checked = entry.selected.some((sel) => sel.group === group.key && sel.action === libraryAction.action);
+      box2.addEventListener('change', () => {
+        entry.selected = entry.selected.filter((sel) => !(sel.group === group.key && sel.action === libraryAction.action));
+        if (box2.checked) entry.selected.push({ group: group.key, action: libraryAction.action });
+        touchDraft(draft);
+      });
+      label.append(box2, wfEl('span', '', libraryAction.action));
+      if (assigned.some((a) => a.group === group.key && a.action === libraryAction.action)) {
+        label.appendChild(wfEl('span', 'wf-badge wf-badge-info', 'assigned'));
+      }
+      box.appendChild(label);
+    });
+    groupsBox.appendChild(box);
+  });
+  panel.appendChild(groupsBox);
+
+  const buttons = wfEl('div', 'panel-actions');
+  const saveBtn = wfButton('Save today’s actions draft', 'button button-primary', () => saveWorkflowLog(draft, key, false));
+  const saveDoneBtn = wfButton('Save & move to Done', 'button', () => saveWorkflowLog(draft, key, true));
+  saveBtn.disabled = !editable;
+  saveDoneBtn.disabled = !editable;
+  buttons.append(saveDoneBtn, saveBtn);
+  panel.appendChild(buttons);
+
+  // Saved days
+  const logsHeading = wfEl('div', 'panel-heading wf-actions-heading');
+  const logsText = wfEl('div');
+  logsText.append(wfEl('h2', '', 'Saved days'), wfEl('p', 'panel-hint', entry.logs.length ? 'Newest first.' : 'Nothing saved for this sub list yet.'));
+  logsHeading.appendChild(logsText);
+  panel.appendChild(logsHeading);
+  entry.logs.forEach((log) => {
+    const details = wfEl('details', 'wf-log');
+    details.open = log.date === todayDate();
+    details.appendChild(wfEl('summary', '', `${log.date} · ${log.actions.length} action${log.actions.length === 1 ? '' : 's'}${log.saved_at ? ` · saved ${log.saved_at.slice(11, 16)}` : ''}`));
+    const body = wfEl('div', 'wf-log-body');
+    const actionList = wfEl('div', 'wf-log-actions');
+    log.actions.forEach((action) => {
+      const group = actionGroups.find((g) => g.key === action.group);
+      actionList.appendChild(wfEl('span', 'wf-badge wf-badge-info', `${group ? `${group.label}: ` : ''}${action.action}`));
+    });
+    if (log.actions.length === 0) actionList.appendChild(wfEl('span', 'muted', 'No actions ticked.'));
+    body.appendChild(actionList);
+    if (log.notes) body.appendChild(wfEl('pre', 'wf-log-notes', log.notes));
+    const tools = wfEl('div', 'panel-actions');
+    const editBtn = wfButton('Edit', 'button button-quiet', () => editWorkflowLog(draft, key, log));
+    editBtn.disabled = !editable;
+    editBtn.title = editable ? 'Load this day back into the editor' : 'Move the sub list to Working On to edit';
+    tools.append(wfButton('Delete', 'button button-quiet button-danger', () => deleteWorkflowLog(draft, key, log)), editBtn);
+    body.appendChild(tools);
+    details.appendChild(body);
+    panel.appendChild(details);
+  });
+  return panel;
+}
+
+const mergeWorkflowActions = (a, b) => {
+  const merged = a.map((item) => ({ ...item }));
+  b.forEach((item) => {
+    if (!merged.some((known) => known.group === item.group && known.action === item.action)) merged.push({ ...item });
+  });
+  return merged;
+};
+
+function saveWorkflowLog(draft, key, moveToDone) {
+  const entry = workflowEntry(draft, key);
+  if (entry.selected.length === 0 && !entry.notes.trim()) {
+    setStatus('Write some notes or tick at least one action before saving.', true);
+    return;
+  }
+  const stamp = now();
+  const date = stamp.slice(0, 10);
+  const existing = entry.logs.find((log) => log.date === date);
+  const log = {
+    date,
+    saved_at: stamp,
+    notes: [existing && existing.notes, entry.notes.trim()].filter(Boolean).join('\n\n'),
+    actions: mergeWorkflowActions(existing ? existing.actions : [], entry.selected)
+  };
+  entry.logs = entry.logs.filter((item) => item.date !== date);
+  entry.logs.push(log);
+  entry.logs.sort((a, b) => b.date.localeCompare(a.date));
+  entry.notes = '';
+  entry.selected = [];
+  const list = findListByKey(key);
+  const label = list ? list.name : 'sub list';
+  if (moveToDone) {
+    workflowPlace(draft, key, 'done', null);
+  } else {
+    touchDraft(draft);
+    render();
+  }
+  setStatus(`Saved today's actions for "${label}"${moveToDone ? ' and moved it to Done' : ''}.`);
+}
+
+function editWorkflowLog(draft, key, log) {
+  const entry = workflowEntry(draft, key);
+  entry.notes = [log.notes, entry.notes.trim()].filter(Boolean).join('\n\n');
+  entry.selected = mergeWorkflowActions(log.actions, entry.selected);
+  entry.logs = entry.logs.filter((item) => item !== log);
+  touchDraft(draft);
+  render();
+  setStatus(`Loaded ${log.date} back into the editor. Save again to store it.`);
+}
+
+async function deleteWorkflowLog(draft, key, log) {
+  const confirmed = await askConfirm({
+    title: 'Delete this saved day?',
+    message: `The notes and actions saved on ${log.date} will be removed from this draft.`,
+    confirmLabel: 'Delete',
+    kind: 'danger',
+    danger: true
+  });
+  if (!confirmed) return;
+  const entry = workflowEntry(draft, key);
+  entry.logs = entry.logs.filter((item) => item !== log);
+  touchDraft(draft);
+  render();
+}
 
 initialize().then(async () => {
   const info = await loadUpdateInfo();

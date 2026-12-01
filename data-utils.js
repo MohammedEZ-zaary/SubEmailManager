@@ -271,6 +271,30 @@ function formatRawCopyData(emails) {
   ].join('\n');
 }
 
+function extractEmailsForRemoval(text) {
+  const seen = new Set();
+  const emails = [];
+  String(text || '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .forEach((line) => {
+      // Accepts: email | email;password | full rows. Only the email column is used.
+      // Rows that start with a record id (id;...;email) fall back to the first column holding an "@".
+      const tokens = line.split(/[;\t]/).map((token) => token.trim());
+      const first = tokens[0].toLowerCase();
+      if (!first || first === 'email' || first === 'record id') return;
+      const candidate = first.includes('@')
+        ? first
+        : (tokens.slice(1, 3).find((token) => token.includes('@')) || '').toLowerCase();
+      if (!candidate || seen.has(candidate)) return;
+      seen.add(candidate);
+      emails.push(candidate);
+    });
+  return emails;
+}
+
+
 if (typeof module !== 'undefined') {
   module.exports = {
     parseImportedEmails,
@@ -282,6 +306,7 @@ if (typeof module !== 'undefined') {
     applyEmailUpdates,
     formatEmailData,
     formatRawCopyData,
-    getEmailColumns
+    getEmailColumns,
+    extractEmailsForRemoval
   };
 }

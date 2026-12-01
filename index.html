@@ -143,7 +143,7 @@
 
     .content { display: flex; flex: 1; flex-direction: column; width: 100%; min-height: 0; overflow: hidden; margin: 0; }
     #mainView { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: hidden; }
-    #insightsView, #settingsView { flex: 1; min-height: 0; overflow-y: auto; }
+    #insightsView, #settingsView, #workflowView { flex: 1; min-height: 0; overflow-y: auto; }
     #listWorkspace { display: flex; flex: 1; flex-direction: column; min-height: 0; }
     #listWorkspace > section.panel { flex: 0 0 auto; }
     .panel.list-details-panel { padding: 14px 18px; }
@@ -325,9 +325,65 @@
     .restore-btn { color: var(--active-text); }
     .restore-btn:hover { color: var(--active-text); background: var(--active-bg); }
 
+    /* ---- workflow ---- */
+    #workflowView { padding-bottom: 24px; }
+    .wf-draft-strip { display: flex; gap: 8px; padding-bottom: 4px; overflow-x: auto; }
+    .wf-draft-chip { display: grid; flex: 0 0 auto; gap: 2px; min-width: 160px; max-width: 230px; padding: 9px 12px; color: var(--text-secondary); text-align: left; background: var(--surface-soft); border: 1px solid var(--line); border-radius: 12px; transition: background-color .15s ease, border-color .15s ease; }
+    .wf-draft-chip:hover { background: var(--surface-hover); }
+    .wf-draft-chip.active { color: var(--active-text); background: var(--active-bg); border-color: color-mix(in srgb, var(--blue) 30%, transparent); }
+    .wf-draft-name { overflow: hidden; font-size: 13px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+    .wf-draft-meta { color: var(--muted); font-size: 11px; }
+    .wf-layout { display: grid; grid-template-columns: minmax(230px, 290px) minmax(0, 1fr); align-items: start; gap: 16px; margin-bottom: 16px; }
+    .wf-layout > .panel { margin-bottom: 0; }
+    .wf-source { display: flex; flex-direction: column; max-height: 560px; }
+    .wf-source .panel-heading { margin-bottom: 10px; }
+    .wf-source-list { display: grid; flex: 1; align-content: start; gap: 8px; min-height: 0; overflow-y: auto; }
+    .wf-tag-group > summary { padding: 4px 2px; color: var(--muted); font-size: 12px; font-weight: 650; cursor: pointer; }
+    .wf-chip { display: flex; align-items: center; gap: 8px; margin-top: 4px; padding: 7px 8px 7px 10px; color: var(--text-secondary); background: var(--surface); border: 1px solid var(--line); border-radius: 10px; font-size: 12px; cursor: grab; }
+    .wf-chip.in-draft { opacity: .55; cursor: default; }
+    .wf-chip.dragging, .wf-card.dragging { opacity: .4; }
+    .wf-chip-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .wf-board { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+    .wf-col { display: flex; flex-direction: column; min-height: 320px; padding: 12px; background: var(--surface-soft); border: 1px solid var(--line); border-radius: 14px; transition: background-color .15s ease, border-color .15s ease; }
+    .wf-col.drop-active { background: var(--active-bg); border-color: var(--blue); }
+    .wf-col-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .wf-col-head h3 { margin: 0; font-size: 13px; }
+    .wf-col-hint { margin: 4px 0 10px; color: var(--muted); font-size: 11px; }
+    .wf-col-body { display: grid; flex: 1; align-content: start; gap: 8px; max-height: 480px; overflow-y: auto; }
+    .wf-empty { padding: 18px 8px; color: var(--muted); font-size: 12px; text-align: center; border: 1px dashed var(--line); border-radius: 10px; }
+    .wf-card { display: flex; align-items: flex-start; gap: 8px; padding: 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; cursor: grab; }
+    .wf-card:hover { border-color: color-mix(in srgb, var(--blue) 45%, transparent); }
+    .wf-card.selected { border-color: var(--blue); box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 20%, transparent); }
+    .wf-card-body { flex: 1; min-width: 0; }
+    .wf-card-name { display: block; color: var(--text); font-size: 12px; font-weight: 650; overflow-wrap: anywhere; }
+    .wf-card-meta { display: block; margin-top: 2px; color: var(--muted); font-size: 11px; }
+    .wf-card-tools { display: flex; gap: 1px; }
+    .wf-card-tools .action-remove:disabled { opacity: .3; cursor: default; }
+    .wf-badge { display: inline-block; margin: 4px 4px 0 0; padding: 1px 8px; color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); border-radius: 999px; font-size: 10px; font-weight: 700; }
+    .wf-badge-info { margin: 0; color: var(--active-text); background: var(--active-bg); }
+    .wf-badge-warn { color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, transparent); }
+    .wf-detail .email-detail-note { margin-bottom: 12px; }
+    .field textarea.wf-notes { min-height: 240px; resize: vertical; line-height: 1.55; }
+    .wf-actions-heading { margin-top: 20px; }
+    .wf-action-groups { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+    .wf-check { display: flex; align-items: flex-start; gap: 8px; padding: 7px 9px; margin-bottom: 6px; color: var(--text-secondary); background: var(--surface); border: 1px solid var(--line); border-radius: 9px; font-size: 12px; cursor: pointer; }
+    .wf-check span:first-of-type { flex: 1; }
+    .wf-check input { margin-top: 2px; accent-color: var(--blue); }
+    .wf-log { margin-bottom: 8px; padding: 10px 12px; background: var(--surface-soft); border: 1px solid var(--line); border-radius: 10px; }
+    .wf-log > summary { font-size: 12px; font-weight: 650; cursor: pointer; }
+    .wf-log-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+    .wf-log-notes { margin: 0; padding: 10px; color: var(--text-secondary); background: var(--input-bg); border-radius: 9px; font: 12px/1.55 "Cascadia Mono", Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+    @media (max-width: 1100px) {
+      .wf-layout, .wf-board, .wf-action-groups { grid-template-columns: minmax(0, 1fr); }
+      .wf-source { max-height: 340px; }
+    }
+
     /* ---- app updates ---- */
     .nav-badge-info { color: var(--active-text); background: var(--active-bg); }
-    .update-source { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto; align-items: end; gap: 12px; max-width: 720px; }
+    .update-source { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; max-width: 720px; }
+    .update-source .field { flex: 1 1 150px; }
+    .update-source .field:first-child { flex: 2 1 240px; }
+    .update-notes-text { max-height: 200px; margin: 8px 0 0; overflow: auto; color: var(--text-secondary); font: 12px/1.55 "Cascadia Mono", Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
     .update-result { max-width: 720px; margin-top: 16px; padding: 14px 16px; background: var(--surface-soft); border: 1px solid var(--line); border-radius: 12px; }
     .update-summary { margin: 0 0 4px; font-size: 14px; font-weight: 650; }
     .update-summary.ok { color: var(--ok); }
@@ -337,8 +393,7 @@
     .update-files ul { display: grid; gap: 4px; max-height: 200px; margin: 8px 0 0; padding: 0; overflow: auto; list-style: none; }
     .update-files li { display: flex; align-items: center; gap: 8px; color: var(--text-secondary); font: 12px/1.5 "Cascadia Mono", Consolas, monospace; }
     .update-tag { padding: 0 8px; color: var(--active-text); background: var(--active-bg); border-radius: 999px; font: 700 10px/1.7 system-ui, sans-serif; }
-    @media (max-width: 760px) { .update-source { grid-template-columns: 1fr; } }
-
+    
     @media (prefers-reduced-motion: reduce) {
       * { transition: none !important; }
     }
@@ -385,6 +440,7 @@
         <button class="section-nav-item active" type="button" data-app-section="main" aria-current="page">Main</button>
         <button class="section-nav-item" type="button" data-app-section="insights">Insights</button>
         <button class="section-nav-item" type="button" data-app-section="bad">Bad Records<span id="badCountBadge" class="nav-badge" hidden></span></button>
+        <button class="section-nav-item" type="button" data-app-section="workflow">WorkFlow</button>
         <button class="section-nav-item" type="button" data-app-section="settings">Settings<span id="updateBadge" class="nav-badge nav-badge-info" hidden>Update</span></button>
       </nav>
       <div class="side-head"><p id="listsLabel" class="side-label">Subscription lists</p><button id="addListBtn" class="button button-primary button-quiet" type="button">＋ New list</button></div>
@@ -461,6 +517,7 @@
                     <div class="menu-list">
                       <button id="updateRecordsBtn" class="menu-item" type="button">Update a field from a list…</button>
                       <button id="assignProxiesBtn" class="menu-item" type="button">Assign proxies…</button>
+                      <button id="removeRecordsBtn" class="menu-item" type="button">Remove list to Bad Records…</button>
                     </div>
                   </details>
                   <button id="addEmailBtn" class="button button-primary button-quiet" type="button">＋ Add email</button>
@@ -481,6 +538,8 @@
           </div>
         </div>
         </div>
+
+        <section id="workflowView" hidden></section>
 
         <section id="insightsView" hidden>
           <div class="panel-heading">
@@ -523,25 +582,23 @@
             </div>
             <div class="settings-section" id="updateSection">
               <div class="panel-heading">
-                <div><h2>App updates</h2><p id="updateVersion" class="panel-hint">Check GitHub for a newer version of the app.</p></div>
+                <div><h2>App updates</h2><p id="updateVersion" class="panel-hint">Checks the latest release on GitHub.</p></div>
                 <button id="checkUpdateBtn" class="button button-primary button-quiet" type="button">Check for updates</button>
               </div>
               <div class="update-source">
                 <div class="field"><label for="updateRepo">GitHub repository</label><input id="updateRepo" type="text" placeholder="owner/repository or GitHub URL" autocomplete="off" spellcheck="false"></div>
-                <div class="field"><label for="updateBranch">Branch</label><input id="updateBranch" type="text" value="main" autocomplete="off" spellcheck="false"></div>
                 <button id="saveUpdateSourceBtn" class="button" type="button">Save</button>
               </div>
               <div id="updateResult" class="update-result" hidden>
                 <p id="updateSummary" class="update-summary"></p>
                 <p id="updateCommit" class="update-commit"></p>
-                <details id="updateFilesBox" class="update-files">
-                  <summary>Files that will change (<span id="updateFileCount">0</span>)</summary>
-                  <ul id="updateFiles"></ul>
+                <details id="updateNotesBox" class="update-files" hidden>
+                  <summary>Release notes</summary>
+                  <pre id="updateNotesText" class="update-notes-text"></pre>
                 </details>
                 <p id="updateNote" class="import-help"></p>
                 <div class="panel-actions">
                   <button id="applyUpdateBtn" class="button button-primary button-quiet" type="button" hidden>Update now</button>
-                  <button id="restartBtn" class="button button-primary button-quiet" type="button" hidden>Restart now</button>
                 </div>
               </div>
             </div>
@@ -636,6 +693,23 @@
                 <button class="button button-primary" type="submit">Assign proxies</button>
               </div>
             </form>
+            <form id="removeRecordsForm" class="panel modal" role="dialog" aria-modal="true" hidden>
+  <div class="panel-heading">
+    <div>
+      <h2>Remove records to Bad Records</h2>
+      <p class="panel-hint">Matches records by email address only and moves them to Bad Records.</p>
+    </div>
+  </div>
+  <div class="field field-full">
+    <label for="removeRecordsRows">Emails or rows to remove</label>
+    <textarea id="removeRecordsRows" rows="7" placeholder="user@example.com&#10;user2@example.com;pass123&#10;user3@example.com;pass;1.2.3.4;8080;auth_code:ABC;rec@mail.com;code1"></textarea>
+    <p class="import-help">Accepted input: <code>email</code>, <code>email;password</code>, or <code>email;password;proxy;proxy_port;auth_code;recovery_email;backup_code</code> (one per line, semicolon or tab separated). Only the email column is used to find records in the current list; matches are moved to Bad Records, not deleted.</p>
+  </div>
+  <div class="panel-actions">
+    <button id="cancelRemoveRecordsBtn" class="button" type="button">Cancel</button>
+    <button class="button button-primary button-danger" type="submit">Move to Bad Records</button>
+  </div>
+</form>
   <form id="emailForm" class="panel modal" role="dialog" aria-modal="true" hidden>
               <div class="panel-heading"><div><h2 id="emailFormTitle">New email record</h2></div></div>
               <div class="form-grid">
