@@ -359,6 +359,7 @@ function copyRecordsInto(data, source, records) {
   const existing = emailsFor(target);
   records.forEach((record) => {
     const copy = cloneJson(record);
+    delete copy.moved_to_bad_at;
     const at = existing.findIndex((item) => item.id === copy.id);
     if (at >= 0) existing[at] = copy;
     else existing.push(copy);
@@ -412,8 +413,10 @@ function moveRecordsToBad(source, records) {
     badData.all_sub_lists.push(target);
   }
   const existing = emailsFor(target);
+  const movedAt = now();
   records.forEach((record) => {
     const copy = cloneJson(record);
+    copy.moved_to_bad_at = movedAt;
     const at = existing.findIndex((item) => item.id === copy.id);
     if (at >= 0) existing[at] = copy;
     else existing.push(copy);
@@ -469,6 +472,7 @@ function render() {
   if (activeSection === 'insights') {
     byId('pageTitle').textContent = 'Insights';
     byId('pageSubtitle').textContent = 'Summary of your subscription lists.';
+    renderInsightsChart();
     return;
   }
   if (activeSection === 'settings') {
@@ -1896,6 +1900,244 @@ byId('applyUpdateBtn').addEventListener('click', async () => {
     byId('applyUpdateBtn').textContent = 'Update now';
     renderUpdatePanel();
   }
+});
+
+// ---- Insights: good vs bad records trend ----
+// The history is rebuilt from timestamps already on the records, so no extra data is stored:
+//  - good records: counted from their created_at day until the day they moved to Bad Records
+//  - bad records: counted from the day they moved (moved_to_bad_at; older bad records fall back to their list's last edit date)
+let trendMetric = 'change';
+let trendCurve = true;
+let trendRange = 30;
+const trendColors = { good: 'var(--ok)', bad: 'var(--danger)' };
+
+function trendDay(value) {
+  const match = /^(\d{4}-\d{2}-\d{2})/.exec(String(value || ''));
+  return match ? match[1] : '';
+}
+const dayToTime = (day) => Date.UTC(Number(day.slice(0, 4)), Number(day.slice(5, 7)) - 1, Number(day.slice(8, 10)));
+const timeToDay = (time) => new Date(time).toISOString().slice(0, 10);
+
+function buildTrendSeries() {
+  const today = now().slice(0, 10);
+  const deltas = new Map(); // day -> { good, bad }
+  const bump = (day, good, bad) => {
+    const entry = deltas.get(day) || { good: 0, bad: 0 };
+    entry.good += good;
+    entry.bad += bad;
+    deltas.set(day, entry);
+  };
+  const createdDay = (record, list) => trendDay(record.created_at) || trendDay(record.last_time_edited) || trendDay(list.created_date) || today;
+  mainData.all_sub_lists.forEach((list) => emailsFor(list).forEach((record) => bump(createdDay(record, list), 1, 0)));
+  badData.all_sub_lists.forEach((list) => emailsFor(list).forEach((record) => {
+    const created = createdDay(record, list);
+    let moved = trendDay(record.moved_to_bad_at) || trendDay(list.last_edit_date) || created;
+    if (moved < created) moved = created;
+    bump(created, 1, 0);
+    bump(moved, -1, 1);
+  }));
+  if (deltas.size === 0) return { days: [], good: [], bad: [], goodChange: [], badChange: [] };
+
+  const first = [...deltas.keys()].sort()[0];
+  const days = [];
+  const good = [];
+  const bad = [];
+  const goodChange = [];
+  const badChange = [];
+  let goodTotal = 0;
+  let badTotal = 0;
+  for (let time = dayToTime(first); time <= dayToTime(today) && days.length < 4000; time += 86400000) {
+    const day = timeToDay(time);
+    const entry = deltas.get(day) || { good: 0, bad: 0 };
+    goodTotal += entry.good;
+    badTotal += entry.bad;
+    days.push(day);
+    good.push(goodTotal);
+    bad.push(badTotal);
+    goodChange.push(entry.good);
+    badChange.push(entry.bad);
+  }
+  return { days, good, bad, goodChange, badChange };
+}
+
+function niceTicks(min, max, count = 5) {
+  if (max === min) max = min + 1;
+  const raw = (max - min) / count;
+  const magnitude = 10 ** Math.floor(Math.log10(raw));
+  const norm = raw / magnitude;
+  const step = (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10) * magnitude;
+  const lo = Math.floor(min / step) * step;
+  const hi = Math.ceil(max / step) * step;
+  const ticks = [];
+  for (let value = lo; value <= hi + step / 2; value += step) ticks.push(Math.round(value * 1e6) / 1e6);
+  return ticks;
+}
+
+// Smooth curve that never overshoots the data points (monotone cubic).
+function smoothPath(points) {
+  const n = points.length;
+  if (n < 2) return '';
+  const slope = [];
+  for (let i = 0; i < n - 1; i += 1) slope.push((points[i + 1].y - points[i].y) / (points[i + 1].x - points[i].x));
+  const tangent = new Array(n);
+  tangent[0] = slope[0];
+  tangent[n - 1] = slope[n - 2];
+  for (let i = 1; i < n - 1; i += 1) tangent[i] = slope[i - 1] * slope[i] <= 0 ? 0 : (slope[i - 1] + slope[i]) / 2;
+  for (let i = 0; i < n - 1; i += 1) {
+    if (slope[i] === 0) {
+      tangent[i] = 0;
+      tangent[i + 1] = 0;
+    } else {
+      const a = tangent[i] / slope[i];
+      const b = tangent[i + 1] / slope[i];
+      const h = a * a + b * b;
+      if (h > 9) {
+        const k = 3 / Math.sqrt(h);
+        tangent[i] = k * a * slope[i];
+        tangent[i + 1] = k * b * slope[i];
+      }
+    }
+  }
+  let path = `M${points[0].x.toFixed(1)},${points[0].y.toFixed(1)}`;
+  for (let i = 0; i < n - 1; i += 1) {
+    const dx = (points[i + 1].x - points[i].x) / 3;
+    path += ` C${(points[i].x + dx).toFixed(1)},${(points[i].y + tangent[i] * dx).toFixed(1)}`
+      + ` ${(points[i + 1].x - dx).toFixed(1)},${(points[i + 1].y - tangent[i + 1] * dx).toFixed(1)}`
+      + ` ${points[i + 1].x.toFixed(1)},${points[i + 1].y.toFixed(1)}`;
+  }
+  return path;
+}
+
+function svgEl(name, attrs, text) {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', name);
+  Object.keys(attrs || {}).forEach((key) => node.setAttribute(key, String(attrs[key])));
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function renderInsightsChart() {
+  byId('trendTotalBtn').classList.toggle('button-primary', trendMetric === 'total');
+  byId('trendChangeBtn').classList.toggle('button-primary', trendMetric === 'change');
+  byId('trendCurveBtn').classList.toggle('button-primary', trendCurve);
+  byId('trendLineBtn').classList.toggle('button-primary', !trendCurve);
+  document.querySelectorAll('[data-trend-range]').forEach((button) => {
+    button.classList.toggle('button-primary', Number(button.dataset.trendRange) === trendRange);
+  });
+
+  const host = byId('trendChart');
+  host.replaceChildren();
+  const series = buildTrendSeries();
+  const total = series.days.length;
+  const start = trendRange > 0 ? Math.max(0, total - trendRange) : 0;
+  const days = series.days.slice(start);
+  if (days.length < 2) {
+    const empty = document.createElement('div');
+    empty.className = 'empty-state';
+    empty.textContent = total === 0
+      ? 'No email records yet. The chart appears once you add records.'
+      : 'Not enough history yet. The chart needs records from at least two different days.';
+    host.appendChild(empty);
+    byId('trendSummary').textContent = '';
+    return;
+  }
+  const isChange = trendMetric === 'change';
+  const goodValues = (isChange ? series.goodChange : series.good).slice(start);
+  const badValues = (isChange ? series.badChange : series.bad).slice(start);
+
+  const W = 800;
+  const H = 300;
+  const margin = { left: 46, right: 16, top: 14, bottom: 30 };
+  const plotW = W - margin.left - margin.right;
+  const plotH = H - margin.top - margin.bottom;
+  const all = goodValues.concat(badValues);
+  const ticks = niceTicks(isChange ? Math.min(0, ...all) : 0, Math.max(isChange ? 0 : 1, ...all));
+  const yMin = ticks[0];
+  const yMax = ticks[ticks.length - 1];
+  const x = (index) => margin.left + (index / (days.length - 1)) * plotW;
+  const y = (value) => margin.top + (1 - (value - yMin) / (yMax - yMin)) * plotH;
+
+  const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, class: 'trend-svg', role: 'img',
+    'aria-label': `${isChange ? 'Daily change' : 'Total'} of good and bad email records from ${days[0]} to ${days[days.length - 1]}` });
+  ticks.forEach((tick) => {
+    svg.appendChild(svgEl('line', { x1: margin.left, x2: W - margin.right, y1: y(tick), y2: y(tick), class: tick === 0 && isChange ? 'trend-zero' : 'trend-grid' }));
+    svg.appendChild(svgEl('text', { x: margin.left - 8, y: y(tick) + 4, class: 'trend-axis', 'text-anchor': 'end' }, String(tick)));
+  });
+  const labelCount = Math.min(6, days.length);
+  const long = dayToTime(days[days.length - 1]) - dayToTime(days[0]) > 300 * 86400000;
+  for (let i = 0; i < labelCount; i += 1) {
+    const index = Math.round((i / (labelCount - 1)) * (days.length - 1));
+    svg.appendChild(svgEl('text', { x: x(index), y: H - 8, class: 'trend-axis', 'text-anchor': i === 0 ? 'start' : i === labelCount - 1 ? 'end' : 'middle' }, long ? days[index] : days[index].slice(5)));
+  }
+
+  const drawLine = (values, color) => {
+    const points = values.map((value, index) => ({ x: x(index), y: y(value) }));
+    const d = trendCurve ? smoothPath(points) : points.map((p, i) => `${i ? 'L' : 'M'}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+    svg.appendChild(svgEl('path', { d, class: 'trend-line', style: `stroke:${color}` }));
+    if (days.length <= 45) points.forEach((p) => svg.appendChild(svgEl('circle', { cx: p.x, cy: p.y, r: 2.6, style: `fill:${color}` })));
+  };
+  drawLine(badValues, trendColors.bad);
+  drawLine(goodValues, trendColors.good);
+
+  const cursor = svgEl('line', { y1: margin.top, y2: margin.top + plotH, class: 'trend-cursor', visibility: 'hidden' });
+  const dotGood = svgEl('circle', { r: 4.5, class: 'trend-dot', style: `fill:${trendColors.good}`, visibility: 'hidden' });
+  const dotBad = svgEl('circle', { r: 4.5, class: 'trend-dot', style: `fill:${trendColors.bad}`, visibility: 'hidden' });
+  const overlay = svgEl('rect', { x: margin.left, y: margin.top, width: plotW, height: plotH, fill: 'transparent' });
+  svg.append(cursor, dotGood, dotBad, overlay);
+
+  const tip = document.createElement('div');
+  tip.className = 'trend-tooltip';
+  tip.hidden = true;
+  const sign = (value) => (isChange && value > 0 ? `+${value}` : String(value));
+  overlay.addEventListener('mousemove', (event) => {
+    const box = svg.getBoundingClientRect();
+    const px = ((event.clientX - box.left) / box.width) * W;
+    const index = Math.max(0, Math.min(days.length - 1, Math.round(((px - margin.left) / plotW) * (days.length - 1))));
+    cursor.setAttribute('x1', x(index));
+    cursor.setAttribute('x2', x(index));
+    dotGood.setAttribute('cx', x(index));
+    dotGood.setAttribute('cy', y(goodValues[index]));
+    dotBad.setAttribute('cx', x(index));
+    dotBad.setAttribute('cy', y(badValues[index]));
+    [cursor, dotGood, dotBad].forEach((node) => node.setAttribute('visibility', 'visible'));
+    tip.replaceChildren();
+    const title = document.createElement('strong');
+    title.textContent = days[index];
+    const goodRow = document.createElement('span');
+    goodRow.textContent = `Good: ${sign(goodValues[index])}`;
+    goodRow.className = 'trend-tip-good';
+    const badRow = document.createElement('span');
+    badRow.textContent = `Bad: ${sign(badValues[index])}`;
+    badRow.className = 'trend-tip-bad';
+    tip.append(title, goodRow, badRow);
+    tip.hidden = false;
+    const left = (x(index) / W) * box.width;
+    tip.style.left = `${left}px`;
+    tip.style.transform = left > box.width * 0.7 ? 'translateX(calc(-100% - 12px))' : 'translateX(12px)';
+  });
+  overlay.addEventListener('mouseleave', () => {
+    tip.hidden = true;
+    [cursor, dotGood, dotBad].forEach((node) => node.setAttribute('visibility', 'hidden'));
+  });
+  host.append(svg, tip);
+
+  // Summary for the visible range
+  const before = (series.good[start - 1] === undefined ? 0 : series.good[start - 1]);
+  const beforeBad = (series.bad[start - 1] === undefined ? 0 : series.bad[start - 1]);
+  const nowGood = series.good[total - 1];
+  const nowBad = series.bad[total - 1];
+  const delta = (value) => (value > 0 ? `+${value}` : String(value));
+  byId('trendSummary').textContent = `Now: ${nowGood} good, ${nowBad} bad records. Over these ${days.length} days: good ${delta(nowGood - before)}, bad ${delta(nowBad - beforeBad)}.`;
+}
+
+byId('trendTotalBtn').addEventListener('click', () => { trendMetric = 'total'; renderInsightsChart(); });
+byId('trendChangeBtn').addEventListener('click', () => { trendMetric = 'change'; renderInsightsChart(); });
+byId('trendCurveBtn').addEventListener('click', () => { trendCurve = true; renderInsightsChart(); });
+byId('trendLineBtn').addEventListener('click', () => { trendCurve = false; renderInsightsChart(); });
+document.querySelectorAll('[data-trend-range]').forEach((button) => {
+  button.addEventListener('click', () => {
+    trendRange = Number(button.dataset.trendRange);
+    renderInsightsChart();
+  });
 });
 
 async function removeRecordsFromList(event) {
