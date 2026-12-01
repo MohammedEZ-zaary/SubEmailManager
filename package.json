@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "description": "Email Sub Manager",
   "main": "main.js",
-  "repository": "https://github.com/OWNER/REPO",
+  "repository": "https://github.com/MohammedEZ-zaary/SubEmailManager",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
     "start": "electron .",
