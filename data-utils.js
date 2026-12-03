@@ -70,7 +70,9 @@ function parseImportedEmails(text, format, listTag) {
     } else if (columns.length >= 7) {
       [backupEmail, authCode, backupCode] = columns.slice(4, 7);
     } else if (columns.length === 6) {
-      if (!columns[4].includes('@')) {
+      if (!columns[4].includes('@') && columns[5].includes('@')) {
+        [authCode, backupEmail] = columns.slice(4, 6);
+      } else if (!columns[4].includes('@')) {
         [authCode, backupCode] = columns.slice(4, 6);
       } else {
         [backupEmail, authCode] = columns.slice(4, 6);
@@ -260,15 +262,13 @@ function formatEmailData(emails, delimiter, removeEmptyFields = false) {
   ].join('\n');
 }
 
+// Raw text copy: no header line. Columns: email;password;proxy;proxy_port;auth_code;recovery_email.
+// Empty values are skipped, so the recovery email is only added when the record has one.
 function formatRawCopyData(emails) {
-  const columns = getEmailColumns().filter(([key]) => key !== 'backup_email' && key !== 'backup_code');
-  return [
-    columns.map(([, label]) => label).join(';'),
-    ...emails.map((email) => columns
-      .map(([key]) => String(email[key] || ''))
-      .filter((value) => value !== '')
-      .join(';'))
-  ].join('\n');
+  const keys = ['email', 'password', 'proxy', 'proxy_port', 'authontication_code', 'backup_email'];
+  return emails
+    .map((email) => keys.map((key) => String(email[key] || '')).filter((value) => value !== '').join(';'))
+    .join('\n');
 }
 
 function extractEmailsForRemoval(text) {
