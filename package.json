@@ -24,6 +24,7 @@
       "!exceljs-demo.js"
     ],
     "win": {
+      "icon": "build/icon.ico",
       "target": [
         {
           "target": "portable",
