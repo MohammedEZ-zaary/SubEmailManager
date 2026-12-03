@@ -6,6 +6,7 @@ const actionGroups = [
   { key: 'day_two_actions', label: 'Day two' },
   { key: 'day_three_actions', label: 'Day three' }
 ];
+const baseActionGroupCount = actionGroups.length;
 const listSearchFields = ['email', 'proxy', 'proxy_port', 'backup_email'];
 const emailFieldLabels = {
   id: 'Record ID',
@@ -76,7 +77,8 @@ let appData = {
     day_three_actions: []
   },
   all_sub_lists: [],
-  workflow_drafts: []
+  workflow_drafts: [],
+  custom_action_groups: []
 };
 let mainData = appData;
 let badData = createEmptyData();
@@ -103,6 +105,7 @@ function createEmptyData() {
     actions: { day_one_actions: [], day_two_actions: [], day_three_actions: [] },
     all_sub_lists: [],
     workflow_drafts: [],
+    custom_action_groups: [],
     action_library_initialized: false,
     appearance: { mode: 'light', accent: '#4169e1' }
   };
@@ -154,10 +157,26 @@ function normalizeAssignedActions(actions, library) {
   }).filter(Boolean);
 }
 
-function normalizeData(data) {
+// Extra action lists the user created in Settings (besides Day one / two / three) live in data.json under
+// "custom_action_groups"; they are added to the shared actionGroups array so every screen picks them up.
+function normalizeCustomActionGroups(raw) {
+  const seen = new Set(actionGroups.slice(0, baseActionGroupCount).map((group) => group.key));
+  return (Array.isArray(raw) ? raw : [])
+    .map((item) => (item && typeof item === 'object' ? { key: String(item.key || ''), label: String(item.label || '').trim() } : null))
+    .filter((item) => item && /^custom_[a-z0-9_]+$/.test(item.key) && item.label && !seen.has(item.key) && seen.add(item.key));
+}
+
+function syncActionGroups(custom) {
+  actionGroups.length = baseActionGroupCount;
+  custom.forEach((group) => actionGroups.push({ key: group.key, label: group.label }));
+}
+
+function normalizeData(data, options = {}) {
   if (!data || typeof data !== 'object' || !data.actions || typeof data.actions !== 'object' || !Array.isArray(data.all_sub_lists)) {
     throw new Error('This JSON must contain an actions object and an all_sub_lists array.');
   }
+  // Bad Records reuse the action lists of the main data, so only the main data may change them.
+  if (!options.keepActionGroups) syncActionGroups(normalizeCustomActionGroups(data.custom_action_groups));
 
   const normalizedActions = { ...data.actions };
   actionGroups.forEach(({ key }) => {
@@ -224,7 +243,8 @@ function normalizeData(data) {
     appearance: normalizeAppearance(data.appearance),
     actions: normalizedActions,
     all_sub_lists: lists,
-    workflow_drafts: normalizeWorkflowDrafts(data.workflow_drafts)
+    workflow_drafts: normalizeWorkflowDrafts(data.workflow_drafts),
+    custom_action_groups: actionGroups.slice(baseActionGroupCount).map(({ key, label }) => ({ key, label }))
   };
 }
 
@@ -312,7 +332,7 @@ function syncDataset() {
   if (selected) expandedListTags.add(selected.tag.trim() || 'Untagged');
   editingEmailId = null;
   byId('recordFilter').value = '';
-  ['newListPanel', 'emailForm', 'updateRecordsForm', 'assignProxiesForm', 'removeRecordsForm', 'emailHistoryPanel'].forEach((id) => { byId(id).hidden = true; });
+  ['newListPanel', 'emailForm', 'updateRecordsForm', 'assignProxiesForm', 'removeRecordsForm', 'moveEmailForm', 'emailHistoryPanel'].forEach((id) => { byId(id).hidden = true; });
 }
 
 function cloneJson(value) {
@@ -767,6 +787,13 @@ function renderEmailTable(list) {
     remove.title = 'Delete record';
     remove.setAttribute('aria-label', `Delete ${email.email}`);
     remove.addEventListener('click', () => deleteEmail(email.id));
+    const move = document.createElement('button');
+    move.type = 'button';
+    move.className = 'button button-quiet icon-btn';
+    move.textContent = '⇄';
+    move.title = 'Move to another sub list';
+    move.setAttribute('aria-label', `Move ${email.email} to another sub list`);
+    move.addEventListener('click', () => startMoveEmail(email));
     if (datasetKey === 'bad') {
       const restore = document.createElement('button');
       restore.type = 'button';
@@ -777,7 +804,7 @@ function renderEmailTable(list) {
       restore.addEventListener('click', () => restoreRecord(email.id));
       actionWrap.append(restore, history, edit, remove);
     } else {
-      actionWrap.append(history, edit, remove);
+      actionWrap.append(history, edit, move, remove);
     }
     actions.appendChild(actionWrap);
     row.appendChild(actions);
@@ -941,9 +968,29 @@ function renderActionGroups() {
     section.className = 'action-group';
     const heading = document.createElement('h3');
     heading.textContent = group.label;
+    const head = document.createElement('div');
+    head.className = 'action-group-head';
+    head.appendChild(heading);
+    if (group.key.startsWith('custom_')) {
+      const rename = document.createElement('button');
+      rename.type = 'button';
+      rename.className = 'action-remove';
+      rename.title = 'Rename this action list';
+      rename.setAttribute('aria-label', `Rename ${group.label}`);
+      rename.textContent = '✎';
+      rename.addEventListener('click', () => renameActionList(group));
+      const removeList = document.createElement('button');
+      removeList.type = 'button';
+      removeList.className = 'action-remove';
+      removeList.title = 'Delete this action list';
+      removeList.setAttribute('aria-label', `Delete ${group.label}`);
+      removeList.textContent = '×';
+      removeList.addEventListener('click', () => deleteActionList(group));
+      head.append(rename, removeList);
+    }
     const items = document.createElement('div');
     items.className = 'action-list';
-    appData.actions[group.key].forEach((item, index) => {
+    (appData.actions[group.key] || []).forEach((item, index) => {
       const row = document.createElement('div');
       row.className = 'action-item';
       const text = document.createElement('span');
@@ -981,12 +1028,13 @@ function renderActionGroups() {
       event.preventDefault();
       const action = input.value.trim();
       if (!action) return;
+      if (!appData.actions[group.key]) appData.actions[group.key] = [];
       appData.actions[group.key].push({ index: appData.actions[group.key].length + 1, action });
       input.value = '';
       setStatus(`Added "${action}" to ${group.label.toLowerCase()}.`);
       render();
     });
-    section.append(heading, items, form);
+    section.append(head, items, form);
     container.appendChild(section);
   });
 }
@@ -1443,6 +1491,7 @@ const modalCloseButtons = {
   updateRecordsForm: 'cancelUpdateBtn',
   assignProxiesForm: 'cancelAssignProxiesBtn',
   removeRecordsForm: 'cancelRemoveRecordsBtn',
+  moveEmailForm: 'cancelMoveEmailBtn',
   emailForm: 'cancelEmailBtn',
   emailHistoryPanel: 'closeEmailHistoryBtn'
 };
@@ -1733,7 +1782,7 @@ byId('loadBtn').addEventListener('click', async () => {
 async function loadBadRecords() {
   try {
     const response = await ipcRenderer.invoke('bad:load-local');
-    if (response.found) badData = normalizeData(JSON.parse(response.content));
+    if (response.found) badData = normalizeData(JSON.parse(response.content), { keepActionGroups: true });
     badPersistenceReady = true;
   } catch (error) {
     setStatus(`Could not load badRecords.json: ${cleanError(error)}. Deleting is disabled until it is fixed.`, true);
@@ -1900,6 +1949,167 @@ byId('applyUpdateBtn').addEventListener('click', async () => {
     byId('applyUpdateBtn').textContent = 'Update now';
     renderUpdatePanel();
   }
+});
+
+// ---- New action lists (Settings → Action library) ----
+async function createActionList() {
+  const name = await askText({
+    title: 'New action list',
+    message: 'Create another list of reusable actions next to Day one, Day two and Day three. Its actions can be assigned to any sub list.',
+    inputLabel: 'List name',
+    inputValue: '',
+    confirmLabel: 'Create list'
+  });
+  if (name === null) return;
+  const label = name.trim().slice(0, 40);
+  if (!label) return;
+  if (actionGroups.some((group) => group.label.toLowerCase() === label.toLowerCase())) {
+    setStatus(`An action list named "${label}" already exists.`, true);
+    return;
+  }
+  const key = `custom_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  mainData.actions[key] = [];
+  mainData.custom_action_groups = (mainData.custom_action_groups || []).concat({ key, label });
+  syncActionGroups(mainData.custom_action_groups);
+  render();
+  setStatus(`Created the action list "${label}". Add its actions below.`);
+}
+
+async function renameActionList(group) {
+  const name = await askText({ title: 'Rename action list', inputLabel: 'List name', inputValue: group.label, confirmLabel: 'Save name' });
+  if (name === null) return;
+  const label = name.trim().slice(0, 40);
+  if (!label || label === group.label) return;
+  if (actionGroups.some((other) => other !== group && other.label.toLowerCase() === label.toLowerCase())) {
+    setStatus(`An action list named "${label}" already exists.`, true);
+    return;
+  }
+  mainData.custom_action_groups = mainData.custom_action_groups.map((item) => (item.key === group.key ? { ...item, label } : item));
+  syncActionGroups(mainData.custom_action_groups);
+  render();
+  setStatus(`Renamed the action list to "${label}".`);
+}
+
+async function deleteActionList(group) {
+  const library = (mainData.actions[group.key] || []).length;
+  const assigned = mainData.all_sub_lists.reduce((count, list) => count + list.actions.filter((item) => item.group === group.key).length, 0);
+  const confirmed = await askConfirm({
+    title: `Delete the "${group.label}" action list?`,
+    message: `${library} action${library === 1 ? '' : 's'} will be removed from the library and ${assigned} assignment${assigned === 1 ? '' : 's'} from your sub lists.`,
+    confirmLabel: 'Delete action list',
+    kind: 'danger',
+    danger: true
+  });
+  if (!confirmed) return;
+  delete mainData.actions[group.key];
+  [mainData, badData].forEach((data) => {
+    delete data.actions[group.key];
+    data.all_sub_lists.forEach((list) => { list.actions = list.actions.filter((item) => item.group !== group.key); });
+  });
+  mainData.custom_action_groups = mainData.custom_action_groups.filter((item) => item.key !== group.key);
+  syncActionGroups(mainData.custom_action_groups);
+  render();
+  setStatus(`Deleted the action list "${group.label}".`);
+}
+
+byId('newActionListBtn').addEventListener('click', createActionList);
+
+// ---- Move an email to another sub list ----
+let movingEmailId = null;
+const tagKey = (list) => String(list.tag || '').trim().toLowerCase();
+const tagLabel = (list) => String(list.tag || '').trim() || 'Untagged';
+
+function startMoveEmail(email) {
+  const source = currentList();
+  if (!source || datasetKey === 'bad') return;
+  const targets = mainData.all_sub_lists.filter((list) => list !== source);
+  if (targets.length === 0) {
+    setStatus('Create another sub list first, then you can move emails to it.', true);
+    return;
+  }
+  const select = byId('moveEmailTarget');
+  select.replaceChildren();
+  const placeholder = document.createElement('option');
+  placeholder.value = '';
+  placeholder.textContent = 'Choose a sub list…';
+  select.appendChild(placeholder);
+  const groups = new Map();
+  targets.forEach((list) => {
+    const key = tagKey(list);
+    if (!groups.has(key)) groups.set(key, { label: tagLabel(list), lists: [] });
+    groups.get(key).lists.push(list);
+  });
+  [...groups.entries()]
+    .sort(([a], [b]) => (a === tagKey(source) ? -1 : b === tagKey(source) ? 1 : 0))
+    .forEach(([key, group]) => {
+      const optgroup = document.createElement('optgroup');
+      optgroup.label = key === tagKey(source) ? `${group.label} (same tag)` : group.label;
+      group.lists.forEach((list) => {
+        const option = document.createElement('option');
+        option.value = list.id;
+        option.textContent = `${list.name} (${emailsFor(list).length})`;
+        optgroup.appendChild(option);
+      });
+      select.appendChild(optgroup);
+    });
+  movingEmailId = email.id;
+  byId('moveEmailText').textContent = `Move ${email.email} out of "${source.name}" (${tagLabel(source)}).`;
+  byId('moveEmailTagNote').textContent = '';
+  resetEmailForm();
+  ['updateRecordsForm', 'assignProxiesForm', 'removeRecordsForm'].forEach((id) => { byId(id).hidden = true; });
+  byId('moveEmailForm').hidden = false;
+  select.focus();
+}
+
+byId('moveEmailTarget').addEventListener('change', () => {
+  const source = currentList();
+  const target = mainData.all_sub_lists.find((list) => list.id === byId('moveEmailTarget').value);
+  byId('moveEmailTagNote').textContent = source && target && tagKey(source) !== tagKey(target)
+    ? `"${target.name}" is in a different tag (${tagLabel(target)}). You will be asked to confirm.`
+    : '';
+});
+
+async function moveEmailToList(event) {
+  event.preventDefault();
+  const source = currentList();
+  if (!source || datasetKey === 'bad') return;
+  const email = emailsFor(source).find((record) => record.id === movingEmailId);
+  const target = mainData.all_sub_lists.find((list) => list.id === byId('moveEmailTarget').value);
+  if (!email) return;
+  if (!target) {
+    setStatus('Choose the sub list to move the email to.', true);
+    return;
+  }
+  const duplicate = emailsFor(target).some((record) => String(record.email).trim().toLowerCase() === String(email.email).trim().toLowerCase());
+  if (duplicate) {
+    setStatus(`${email.email} already exists in "${target.name}", so it was not moved.`, true);
+    return;
+  }
+  if (tagKey(source) !== tagKey(target)) {
+    const confirmed = await askConfirm({
+      title: 'Different tag',
+      message: `"${source.name}" is in the tag "${tagLabel(source)}", but "${target.name}" is in the tag "${tagLabel(target)}". `
+        + `${email.email} will leave its current tag and join the other one. Press OK to move it anyway.`,
+      confirmLabel: 'OK',
+      kind: 'danger'
+    });
+    if (!confirmed) return;
+  }
+  source.data.email_list = emailsFor(source).filter((record) => record.id !== email.id);
+  email.tag = target.tag;
+  target.data.email_list = emailsFor(target).concat(email);
+  updateListMetadata(source);
+  updateListMetadata(target);
+  movingEmailId = null;
+  byId('moveEmailForm').hidden = true;
+  render();
+  setStatus(`Moved ${email.email} to "${target.name}".`);
+}
+
+byId('moveEmailForm').addEventListener('submit', moveEmailToList);
+byId('cancelMoveEmailBtn').addEventListener('click', () => {
+  movingEmailId = null;
+  byId('moveEmailForm').hidden = true;
 });
 
 // ---- Insights: good vs bad records trend ----

@@ -158,7 +158,7 @@
     #emailTable { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--line); border-radius: 12px; }
     #rawDataView { flex: 1; min-height: 0; resize: none; overflow: auto; }
     #emailDetailView { display: flex; flex: 1; min-height: 0; flex-direction: column; gap: 12px; overflow: auto; }
-    #emailHistoryPanel, #updateRecordsForm, #assignProxiesForm, #emailForm { flex: 0 1 55%; min-height: 0; overflow-y: auto; }
+    #emailHistoryPanel, #updateRecordsForm, #assignProxiesForm, #removeRecordsForm, #moveEmailForm, #emailForm { flex: 0 1 55%; min-height: 0; overflow-y: auto; }
 
     .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 20px; }
     .stat-card, .panel { background: var(--surface); border: 1px solid var(--glass-border); border-radius: 16px; box-shadow: var(--shadow); backdrop-filter: blur(22px) saturate(160%); -webkit-backdrop-filter: blur(22px) saturate(160%); }
@@ -196,7 +196,9 @@
 
     .action-groups { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
     .action-group { padding: 14px; background: var(--surface-soft); border: 1px solid var(--line); border-radius: 12px; }
-    .action-group h3 { margin: 0 0 10px; font-size: 13px; }
+    .action-group h3 { margin: 0; font-size: 13px; }
+    .action-group-head { display: flex; align-items: center; gap: 4px; margin-bottom: 10px; }
+    .action-group-head h3 { flex: 1; min-width: 0; overflow-wrap: anywhere; }
     .action-add { display: flex; gap: 6px; margin-top: 10px; }
     .action-add input { min-width: 0; flex: 1; padding: 7px 9px; color: var(--input-text); background: var(--input-bg); border: 1px solid var(--glass-border); border-radius: 9px; font-size: 11px; outline: none; }
     .action-add input:focus { border-color: var(--blue); }
@@ -385,6 +387,7 @@
     .field textarea.wf-notes { min-height: 240px; resize: vertical; line-height: 1.55; }
     .wf-actions-heading { margin-top: 20px; }
     .wf-action-groups { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+    .wf-action-groups .action-group h3 { margin: 0 0 10px; }
     .wf-check { display: flex; align-items: flex-start; gap: 8px; padding: 7px 9px; margin-bottom: 6px; color: var(--text-secondary); background: var(--surface); border: 1px solid var(--line); border-radius: 9px; font-size: 12px; cursor: pointer; }
     .wf-check span:first-of-type { flex: 1; }
     .wf-check input { margin-top: 2px; accent-color: var(--blue); }
@@ -647,7 +650,8 @@
             </div>
             <div class="settings-section">
               <div class="panel-heading">
-                <div><h2>Action library</h2><p class="panel-hint">Maintain reusable actions for each day.</p></div>
+                <div><h2>Action library</h2><p class="panel-hint">Maintain reusable actions for each day, or create your own action lists.</p></div>
+                <button id="newActionListBtn" class="button button-primary button-quiet" type="button">＋ New action list</button>
               </div>
               <div id="actionGroups" class="action-groups"></div>
             </div>
@@ -720,6 +724,20 @@
               <div class="panel-actions">
                 <button id="cancelUpdateBtn" class="button" type="button">Cancel</button>
                 <button class="button button-primary" type="submit">Apply updates</button>
+              </div>
+            </form>
+  <form id="moveEmailForm" class="panel modal" role="dialog" aria-modal="true" hidden>
+              <div class="panel-heading">
+                <div><h2>Move email to another sub list</h2><p id="moveEmailText" class="panel-hint"></p></div>
+              </div>
+              <div class="field field-full">
+                <label for="moveEmailTarget">Move to sub list</label>
+                <select id="moveEmailTarget"></select>
+                <p id="moveEmailTagNote" class="import-help"></p>
+              </div>
+              <div class="panel-actions">
+                <button id="cancelMoveEmailBtn" class="button" type="button">Cancel</button>
+                <button class="button button-primary" type="submit">Move email</button>
               </div>
             </form>
   <form id="assignProxiesForm" class="panel modal" role="dialog" aria-modal="true" hidden>
