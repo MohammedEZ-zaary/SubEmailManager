@@ -1,42 +1,156 @@
-# SubEmailManager
-Email Sub Manager stores and manages email subscription lists using the structure documented in example-data-schema.json.
+<p align="center">
+  <img src="docs/images/banner.png" alt="Email Sub Manager - organize email records into tagged sub lists" width="100%">
+</p>
 
-Email Sub Manager stores and manages email subscription lists using the structure
-documented in example-data-schema.json. Create lists by pasting tab-separated rows
-copied from Excel or semicolon-separated raw text using a fixed column order.
-Rows may omit proxy and port columns entirely; missing proxy ports default to
-0000 while other missing values remain empty, and a missing auth_code: prefix is
-added automatically. A provided proxy list can be
-assigned during list creation. Existing lists can use Assign proxies to apply the
-proxy list in record order; confirmation is required to reuse proxies when there
-are fewer proxies than records or to use only the first proxies when there are more.
-use Update records to match pasted rows by email and update one selected field;
-changed records are stamped with the field name and edit time. Each email record
-stores its creation time and a change_history containing the previous value, new
-value, and timestamp whenever a tracked field changes. Use History on a record to
-review its creation date and recorded field changes.
+<h1 align="center">Email Sub Manager</h1>
 
-View records as a full table, raw delimited text, or a read-only Detail view. Detail
-view shows each record's current fields and commit-style previous/new value lines;
-records with tracked changes are highlighted. Older history entries without a
-stored new value infer it from the next change or current record value. Copy either
-data format and export a list as an Excel workbook. Raw copy includes Email,
-Password, Proxy, Proxy port, and Authentication code; Excel copy and export include all seven data fields. The
-Main, Insights, and Settings sections are available from the sidebar; Insights holds
-the summary cards. Settings > Appearance provides light/dark mode and a custom
-accent color, saved with the app data. Settings also contains the action library.
-Lists sharing a tag are grouped under a collapsible tag in the
-sidebar. Search matches list names, tags, email addresses, proxies, proxy ports,
-and backup email addresses. The main view and sidebar scroll independently within
-the window height. Autosaved working data is stored in data/data.json in the
-project folder; existing data from Electron's application data folder is migrated
-there on first launch. Open JSON and
-Save JSON remain available for import and export. The example schema is read-only
-and is never used as the application's save destination.
-Reusable day-based actions can be maintained and assigned to lists. If the action
-library is empty the first time data is initialized, it is populated with the
-reference actions; later library changes, including removing all actions, persist.
+<p align="center">
+  A desktop app for organizing email records into tagged sub lists, planning your day with a drag-and-drop workflow, and keeping a clear history of every change.
+</p>
 
-Passwords, authentication codes, and previous/new values in change_history are
-stored in data.json. Copied and exported records include the fields defined for
-each view. Protect the local data file and any exported workbooks.
+<p align="center">
+  <a href="https://github.com/MohammedEZ-zaary/SubEmailManager/releases/latest"><b>Download the latest release</b></a>
+</p>
+
+---
+
+## What it does
+
+Email Sub Manager keeps your email records in **sub lists**, grouped by **tag**. Each record stores the email, password, proxy, proxy port, backup (recovery) email, authentication code and backup code. Everything is saved automatically to simple JSON files that sit next to the app, so your data is always yours and easy to back up.
+
+## Features
+
+**Sub lists and records**
+- Group sub lists by tag, search across lists, and filter records inside a list.
+- View records as a table, raw text, or detailed cards with a full **change history** per record.
+- Import from Excel (tab-separated) or semicolon-separated text, and export a list to an Excel `.xlsx` file.
+- Copy a list as **Excel format** or **raw text** (`email;password;proxy;proxy_port;auth_code;recovery_email`, no header line).
+- Bulk tools: update one field for many records, assign proxy IPs in order, and remove a pasted list of emails.
+- **Move an email to another sub list.** Moving inside the same tag is instant; moving to a different tag shows a warning first.
+
+**Bad Records**
+- Deleted records are not lost: they move to **Bad Records** and can be restored to Main at any time.
+- Paste a list of emails (`email`, `email;password`, or full rows) to move all matching records to Bad Records in one step.
+
+**WorkFlow**
+- Create named, dated **workflow drafts** and reopen them any day.
+- Drag sub lists from their tags into three columns: **Pre Action Queue**, **Working On** and **Done Action**.
+- In *Working On*, write notes, tick the actions you did, and save **today's actions**. Every saved day stays in the draft.
+
+**Insights**
+- Totals for lists, records, available actions and bad records.
+- A **Good vs Bad records** chart (daily change or running totals, curve or straight lines, 7 / 30 / 90 days or all time).
+
+**Action library**
+- Reusable actions for Day one, Day two and Day three, plus your own **custom action lists**.
+
+**Portable and self-updating**
+- Ships as a single portable `.exe`. Your `data` folder lives next to it.
+- Checks GitHub for a newer release and updates itself with one click.
+- Light and dark mode with a custom accent color.
+
+## Screenshots
+
+> The screenshots use made-up demo data.
+
+**Sub lists and records**
+
+![Main list view](docs/images/main-list.png)
+
+**WorkFlow board**
+
+![WorkFlow board](docs/images/workflow.png)
+
+**Insights**
+
+![Insights chart](docs/images/insights.png)
+
+## Getting started
+
+### Use the portable app (Windows)
+
+1. Download `EmailSubManager-portable.exe` from the [latest release](https://github.com/MohammedEZ-zaary/SubEmailManager/releases/latest).
+2. Put it in a folder you can write to, such as Documents or the Desktop (not *Program Files*).
+3. Run it. A `data` folder is created next to the `.exe` on the first save.
+
+To bring existing data along, copy your `data` folder next to the `.exe`.
+
+### Run from source
+
+Requires [Node.js](https://nodejs.org/).
+
+```bash
+git clone https://github.com/MohammedEZ-zaary/SubEmailManager.git
+cd SubEmailManager
+npm install
+npm start
+```
+
+## Your data
+
+| File | What it holds |
+| --- | --- |
+| `data/data.json` | Your sub lists, records, action library and workflow drafts |
+| `data/badRecords.json` | Records moved to Bad Records |
+| `data/update-config.json` | The GitHub repository used for update checks |
+
+- When running the portable `.exe`, the `data` folder is next to the `.exe`.
+- When running from source, it is the project's `data` folder.
+- Updates never touch the `data` folder. For a backup, copy the folder or use **Export** in the app.
+
+## Import format
+
+Records can be imported as semicolon-separated text or pasted from Excel. A header row is optional.
+
+```
+email;password;proxy;proxy_port;backup_email;authentication_code;backup_code
+```
+
+Only the email and password are required.
+
+## Updating
+
+Open **Settings -> App updates** and press **Check for updates**. If a newer release exists, press **Update now**. The app downloads the new `.exe` from the GitHub release, closes, replaces itself and starts the new version.
+
+Updating from inside the app works in the portable `.exe` only.
+
+## Build the portable .exe
+
+```bash
+npm install
+npm run build:portable
+```
+
+The result is `dist/EmailSubManager-portable.exe`.
+
+### Publish a release
+
+1. Raise `version` in `package.json` (for example `1.1.0`).
+2. Run `npm run build:portable`.
+3. On GitHub, create a release with the tag `v1.1.0` (it must match the version).
+4. Attach `dist/EmailSubManager-portable.exe` to the release.
+
+Running apps find the new version through **Check for updates**.
+
+## Project structure
+
+```
+main.js          Electron main process: window, data files, Excel export
+renderer.js      The app's interface and logic
+data-utils.js    Import / export and record helpers
+updater.js       GitHub release check and self-update
+index.html       Layout and styles
+build/           App icon (icon.ico, icon.png, icon.svg)
+docs/images/     README images
+data/            Your data (not committed, not packaged)
+```
+
+## Built with
+
+- [Electron](https://www.electronjs.org/)
+- [ExcelJS](https://github.com/exceljs/exceljs) for `.xlsx` export
+- Plain HTML, CSS and JavaScript, with no UI framework
+
+## License
+
+ISC
