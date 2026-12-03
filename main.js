@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, clipboard , Menu} = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain, clipboard } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const ExcelJS = require('exceljs');
@@ -22,7 +22,10 @@ const localDataPath = path.join(dataDir, 'data.json');
 const badDataPath = path.join(dataDir, 'badRecords.json');
 
 function createWindow() {
+  // The built .exe already carries its icon (build/icon.ico); this sets it for `npm start` too.
+  const iconPath = path.join(__dirname, 'build', 'icon.png');
   mainWindow = new BrowserWindow({
+    ...(fs.existsSync(iconPath) ? { icon: iconPath } : {}),
     width: 1280,
     height: 850,
     minWidth: 760,
@@ -230,8 +233,9 @@ ipcMain.handle('data:open', async () => {
 
 // This method will be called when Electron has finished initialization
 app.whenReady().then(() => {
-  createWindow();
+  // Remove the default menu bar (File, Edit, View, ...).
   Menu.setApplicationMenu(null);
+  createWindow();
   // Remove the previous portable .exe that an update renamed (it may still be closing, so wait a bit).
   setTimeout(() => updater.cleanup().catch(() => {}), 10000);
 
