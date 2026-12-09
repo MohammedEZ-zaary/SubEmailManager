@@ -262,10 +262,10 @@ function formatEmailData(emails, delimiter, removeEmptyFields = false) {
   ].join('\n');
 }
 
-// Raw text copy: no header line. Columns: email;password;proxy;proxy_port;auth_code;recovery_email.
-// Empty values are skipped, so the recovery email is only added when the record has one.
+// Raw text copy: no header line. Columns: email;password;proxy;proxy_port;backup_email;auth_code.
+// Empty values are skipped, so the backup email and the auth code are only added when the record has them.
 function formatRawCopyData(emails) {
-  const keys = ['email', 'password', 'proxy', 'proxy_port', 'authontication_code', 'backup_email'];
+  const keys = ['email', 'password', 'proxy', 'proxy_port', 'backup_email', 'authontication_code'];
   return emails
     .map((email) => keys.map((key) => String(email[key] || '')).filter((value) => value !== '').join(';'))
     .join('\n');
