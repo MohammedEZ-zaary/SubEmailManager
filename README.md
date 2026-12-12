@@ -23,8 +23,13 @@ Email Sub Manager keeps your email records in **sub lists**, grouped by **tag**.
 **Sub lists and records**
 - Group sub lists by tag, search across lists, and filter records inside a list.
 - View records as a table, raw text, or detailed cards with a full **change history** per record.
+- **Hover an email** in the table to see all of its details (secrets stay masked until you press *Show secrets*).
+- **Filter by what changed:** show records whose password, proxy, proxy port, backup email, authentication code or backup code was changed, or that never changed.
+- **Select several records** (checkboxes, shift-click for a range) and edit a field, move them to another sub list, or send them to Bad Records in one step.
+- **Star a sub list** in the sidebar to mark it active, and show only active lists with one click.
 - Import from Excel (tab-separated) or semicolon-separated text, and export a list to an Excel `.xlsx` file.
-- Copy a list as **Excel format** or **raw text** (`email;password;proxy;proxy_port;auth_code;recovery_email`, no header line).
+- Copy a list as **Excel format** or **raw text** (`email;password;proxy;proxy_port;backup_email;auth_code`, no header line; empty values are skipped).
+- **Export only what you need:** Copy and Download use the records you selected, or the records that pass the current filters, instead of the whole list.
 - Bulk tools: update one field for many records, assign proxy IPs in order, and remove a pasted list of emails.
 - **Move an email to another sub list.** Moving inside the same tag is instant; moving to a different tag shows a warning first.
 
