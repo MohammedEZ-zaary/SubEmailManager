@@ -93,6 +93,21 @@ let editingEmailId = null;
 let draggedAssignedAction = null;
 let emailView = 'excel';
 let showSecrets = false;
+// Record filters / selection (Main records table)
+const changedFilter = new Set(); // 'password', 'proxy', ... or 'never'
+const selectedRecordIds = new Set();
+let listPickMode = false; // sidebar checkboxes are hidden until this is switched on
+const selectedExportListIds = new Set(); // sub lists ticked in the sidebar; Export then covers all of them
+let lastCheckedId = null;
+let showActiveOnly = false;
+const changedFilterOptions = [
+  ['password', 'Password changed'],
+  ['proxy', 'Proxy changed'],
+  ['proxy_port', 'Proxy port changed'],
+  ['backup_email', 'Backup email changed'],
+  ['authontication_code', 'Authentication code changed'],
+  ['backup_code', 'Backup code changed']
+];
 let statusTimer = null;
 const secretFields = new Set(['password', 'authontication_code', 'backup_code']);
 const recordFilterFields = ['email', 'proxy', 'proxy_port', 'backup_email', 'the_last_update_key', 'comments'];
@@ -202,6 +217,7 @@ function normalizeData(data, options = {}) {
       name: String(list.name || 'Untitled list'),
       tag: String(list.tag || ''),
       comments: String(list.comments || ''),
+      active: Boolean(list.active),
       the_last_update_name: String(list.the_last_update_name || ''),
       created_date: list.created_date || now(),
       last_edit_date: list.last_edit_date || now(),
@@ -312,7 +328,8 @@ function exportBadData() {
     actions: JSON.parse(JSON.stringify(mainData.actions)),
     all_sub_lists: badData.all_sub_lists.map(({ id, ...list }) => list),
     action_library_initialized: Boolean(mainData.action_library_initialized),
-    appearance: { ...mainData.appearance }
+    appearance: { ...mainData.appearance },
+    trend_events: Array.isArray(badData.trend_events) ? badData.trend_events : []
   };
 }
 
@@ -332,7 +349,9 @@ function syncDataset() {
   if (selected) expandedListTags.add(selected.tag.trim() || 'Untagged');
   editingEmailId = null;
   byId('recordFilter').value = '';
-  ['newListPanel', 'emailForm', 'updateRecordsForm', 'assignProxiesForm', 'removeRecordsForm', 'moveEmailForm', 'emailHistoryPanel'].forEach((id) => { byId(id).hidden = true; });
+  changedFilter.clear();
+  selectedRecordIds.clear();
+  ['newListPanel', 'emailForm', 'updateRecordsForm', 'assignProxiesForm', 'removeRecordsForm', 'moveEmailForm', 'bulkEditForm', 'emailHistoryPanel'].forEach((id) => { byId(id).hidden = true; });
 }
 
 function cloneJson(value) {
@@ -393,6 +412,7 @@ function restoreRecord(id) {
   if (!list) return;
   const email = emailsFor(list).find((record) => record.id === id);
   if (!email) return;
+  logTrendExit('restored', [email], list);
   saveMainFirst = true;
   const target = copyRecordsInto(mainData, list, [email]);
   list.data.email_list = emailsFor(list).filter((record) => record.id !== id);
@@ -413,6 +433,7 @@ function restoreList() {
   const list = currentList();
   if (!list) return;
   const count = emailsFor(list).length;
+  logTrendExit('restored', emailsFor(list), list);
   saveMainFirst = true;
   const target = copyRecordsInto(mainData, list, emailsFor(list));
   appData.all_sub_lists = appData.all_sub_lists.filter((item) => item.id !== list.id);
@@ -507,7 +528,7 @@ function render() {
   }
 
   byId('pageTitle').textContent = list.name;
-  byId('pageSubtitle').textContent = `${list.tag ? `${list.tag} · ` : ''}${emailsFor(list).length} email records`;
+  byId('pageSubtitle').textContent = `${list.tag ? `${list.tag} · ` : ''}${emailsFor(list).length} email records${list.active && datasetKey !== 'bad' ? ' · Active' : ''}`;
   byId('listName').value = list.name;
   byId('listTag').value = list.tag;
   byId('listComments').value = list.comments;
@@ -557,6 +578,9 @@ function selectList(list, tag) {
   selectedListId = list.id;
   expandedListTags.add(tag);
   byId('recordFilter').value = '';
+  changedFilter.clear();
+  selectedRecordIds.clear();
+  lastCheckedId = null;
   editingEmailId = null;
   byId('emailForm').hidden = true;
   render();
@@ -611,9 +635,23 @@ function appendRecordSearchResults(container, list, tag, searchTerm) {
   });
 }
 
+function pickedExportLists() {
+  return appData.all_sub_lists.filter((list) => selectedExportListIds.has(list.id));
+}
+
+function renderListExportBar() {
+  const picked = pickedExportLists();
+  const total = picked.reduce((sum, list) => sum + emailsFor(list).length, 0);
+  byId('pickListsBtn').setAttribute('aria-pressed', String(listPickMode));
+  byId('pickListsBtn').textContent = listPickMode ? '☑ Done selecting lists' : '☐ Select lists for export';
+  byId('listExportBar').hidden = picked.length === 0;
+  byId('listExportCount').textContent = `${picked.length} list${picked.length === 1 ? '' : 's'} selected for export (${total} record${total === 1 ? '' : 's'})`;
+}
+
 function renderListNav() {
   const nav = byId('listNav');
   nav.replaceChildren();
+  renderListExportBar();
   const searchTerm = byId('listSearch').value.trim().toLowerCase();
   const groups = new Map();
   appData.all_sub_lists.forEach((list) => {
@@ -622,6 +660,7 @@ function renderListNav() {
       const recordMatches = emailsFor(list).some((email) => listSearchFields.some((field) => String(email[field] || '').toLowerCase().includes(searchTerm)));
       if (!listMatches && !recordMatches) return;
     }
+    if (showActiveOnly && datasetKey !== 'bad' && !list.active) return;
     const label = list.tag.trim() || 'Untagged';
     if (!groups.has(label)) groups.set(label, []);
     groups.get(label).push(list);
@@ -629,7 +668,7 @@ function renderListNav() {
   if (groups.size === 0) {
     const empty = document.createElement('div');
     empty.className = 'list-nav-empty';
-    empty.textContent = searchTerm ? 'No matching lists or records.' : 'No subscription lists yet.';
+    empty.textContent = searchTerm ? 'No matching lists or records.' : (showActiveOnly && datasetKey !== 'bad' ? 'No active sub lists. Press the star next to a list to mark it active.' : 'No subscription lists yet.');
     nav.appendChild(empty);
     return;
   }
@@ -659,6 +698,21 @@ function renderListNav() {
     });
     group.appendChild(heading);
     if (expanded) lists.forEach((list) => {
+      const row = document.createElement('div');
+      row.className = 'list-nav-row';
+      const pick = document.createElement('input');
+      pick.hidden = !listPickMode;
+      pick.type = 'checkbox';
+      pick.className = 'list-pick';
+      pick.checked = selectedExportListIds.has(list.id);
+      pick.title = 'Tick to include this list in Export';
+      pick.setAttribute('aria-label', `Select ${list.name} for export`);
+      pick.addEventListener('change', () => {
+        if (pick.checked) selectedExportListIds.add(list.id);
+        else selectedExportListIds.delete(list.id);
+        render();
+      });
+      if (listPickMode) row.appendChild(pick);
       const button = document.createElement('button');
       button.type = 'button';
       button.className = `list-nav-item${list.id === selectedListId ? ' active' : ''}`;
@@ -669,8 +723,34 @@ function renderListNav() {
       count.className = 'list-count';
       count.textContent = String(emailsFor(list).length);
       button.append(name, count);
-      button.addEventListener('click', () => selectList(list, label));
-      group.appendChild(button);
+      button.addEventListener('click', (event) => {
+        if (event.ctrlKey || event.metaKey) {
+          // Ctrl/Cmd+click: switch selecting on and tick or untick this list without opening it.
+          listPickMode = true;
+          if (selectedExportListIds.has(list.id)) selectedExportListIds.delete(list.id);
+          else selectedExportListIds.add(list.id);
+          render();
+          return;
+        }
+        selectList(list, label);
+      });
+      row.appendChild(button);
+      if (datasetKey !== 'bad') {
+        const star = document.createElement('button');
+        star.type = 'button';
+        star.className = `list-star${list.active ? ' is-active' : ''}`;
+        star.textContent = list.active ? '★' : '☆';
+        star.setAttribute('aria-pressed', String(Boolean(list.active)));
+        star.title = list.active ? 'Active - click to mark as not active' : 'Not active - click to mark as active';
+        star.setAttribute('aria-label', `${list.active ? 'Deactivate' : 'Activate'} ${list.name}`);
+        star.addEventListener('click', () => {
+          list.active = !list.active;
+          render();
+          setStatus(`"${list.name}" is now ${list.active ? 'active' : 'not active'}.`);
+        });
+        row.appendChild(star);
+      }
+      group.appendChild(row);
       appendRecordSearchResults(group, list, label, searchTerm);
     });
     nav.appendChild(group);
@@ -681,28 +761,37 @@ function renderEmailTable(list) {
   const container = byId('emailTable');
   container.replaceChildren();
   byId('emailHistoryPanel').hidden = true;
+  hidePeek();
   const emails = emailsFor(list);
   const searchTerm = byId('listSearch').value.trim().toLowerCase();
-  const filterTerm = byId('recordFilter').value.trim().toLowerCase();
-  const visibleEmails = filterTerm
-    ? emails.filter((email) => recordFilterFields.some((field) => String(email[field] || '').toLowerCase().includes(filterTerm)))
-    : emails;
-  byId('recordCount').textContent = filterTerm
+  const visibleEmails = visibleRecords(list);
+  const selectable = datasetKey !== 'bad';
+  // A hidden record can never stay selected, so bulk actions only touch what is on screen.
+  const visibleIds = new Set(visibleEmails.map((email) => email.id));
+  [...selectedRecordIds].forEach((id) => { if (!visibleIds.has(id)) selectedRecordIds.delete(id); });
+  byId('recordCount').textContent = filtersActive()
     ? `${visibleEmails.length} of ${emails.length}`
     : `${emails.length} record${emails.length === 1 ? '' : 's'}`;
   byId('toggleSecretsBtn').textContent = showSecrets ? 'Hide secrets' : 'Show secrets';
   byId('toggleSecretsBtn').setAttribute('aria-pressed', String(showSecrets));
   const rawDataView = byId('rawDataView');
-  rawDataView.value = dataUtils.formatEmailData(emails, ';');
+  rawDataView.value = dataUtils.formatEmailData(visibleEmails, ';');
   rawDataView.hidden = emailView !== 'raw';
   container.hidden = emailView !== 'excel';
   byId('emailDetailView').hidden = emailView !== 'detail';
   byId('excelViewBtn').classList.toggle('button-primary', emailView === 'excel');
   byId('rawViewBtn').classList.toggle('button-primary', emailView === 'raw');
   byId('detailViewBtn').classList.toggle('button-primary', emailView === 'detail');
-  byId('copyExcelBtn').disabled = emails.length === 0;
-  byId('copyRawBtn').disabled = emails.length === 0;
-  byId('exportExcelBtn').disabled = emails.length === 0;
+  const exported = exportRecords(list);
+  const exportNote = exported.kind === 'all' ? ''
+    : exported.kind === 'lists' ? ` (${exported.records.length} from ${exported.lists.length} list${exported.lists.length === 1 ? '' : 's'})`
+    : ` (${exported.records.length} ${exported.kind})`;
+  [['copyExcelBtn', 'Copy for Excel'], ['copyRawBtn', 'Copy as raw text'], ['exportExcelBtn', 'Download .xlsx file']].forEach(([id, text]) => {
+    byId(id).textContent = text + exportNote;
+    byId(id).disabled = exported.records.length === 0;
+  });
+  renderChangedFilterMenu(emails);
+  renderSelectionBar();
   byId('updateRecordsBtn').disabled = emails.length === 0;
   byId('assignProxiesBtn').disabled = emails.length === 0;
   if (emailView === 'raw') return;
@@ -721,7 +810,7 @@ function renderEmailTable(list) {
   if (visibleEmails.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'empty-state';
-    empty.textContent = 'No records match this filter.';
+    empty.textContent = 'No records match the current filters.';
     container.appendChild(empty);
     return;
   }
@@ -730,6 +819,22 @@ function renderEmailTable(list) {
   const head = document.createElement('thead');
   const headerRow = document.createElement('tr');
   const columns = dataUtils.getEmailColumns(emails);
+  if (selectable) {
+    const th = document.createElement('th');
+    th.className = 'select-cell';
+    const all = document.createElement('input');
+    all.type = 'checkbox';
+    all.setAttribute('aria-label', 'Select all shown records');
+    const selectedShown = visibleEmails.filter((email) => selectedRecordIds.has(email.id)).length;
+    all.checked = selectedShown > 0 && selectedShown === visibleEmails.length;
+    all.indeterminate = selectedShown > 0 && selectedShown < visibleEmails.length;
+    all.addEventListener('click', () => {
+      visibleEmails.forEach((email) => { if (all.checked) selectedRecordIds.add(email.id); else selectedRecordIds.delete(email.id); });
+      renderEmailTable(list);
+    });
+    th.appendChild(all);
+    headerRow.appendChild(th);
+  }
   [...columns.map(([, label]) => label), 'Actions'].forEach((label) => {
     const th = document.createElement('th');
     th.textContent = label;
@@ -743,6 +848,31 @@ function renderEmailTable(list) {
     const row = document.createElement('tr');
     if (Array.isArray(email.change_history) && email.change_history.length > 0) {
       row.classList.add('email-record-changed');
+    }
+    if (selectedRecordIds.has(email.id)) row.classList.add('row-selected');
+    if (selectable) {
+      const selectCell = document.createElement('td');
+      selectCell.className = 'select-cell';
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.checked = selectedRecordIds.has(email.id);
+      box.setAttribute('aria-label', `Select ${email.email}`);
+      box.addEventListener('click', (event) => {
+        const checked = box.checked;
+        if (event.shiftKey && lastCheckedId) {
+          const ids = visibleEmails.map((item) => item.id);
+          const from = ids.indexOf(lastCheckedId);
+          const to = ids.indexOf(email.id);
+          if (from >= 0 && to >= 0) {
+            ids.slice(Math.min(from, to), Math.max(from, to) + 1).forEach((id) => { if (checked) selectedRecordIds.add(id); else selectedRecordIds.delete(id); });
+          }
+        } else if (checked) selectedRecordIds.add(email.id);
+        else selectedRecordIds.delete(email.id);
+        lastCheckedId = email.id;
+        renderEmailTable(list);
+      });
+      selectCell.appendChild(box);
+      row.appendChild(selectCell);
     }
     columns.forEach(([key, label], index) => {
       const cell = document.createElement('td');
@@ -758,9 +888,10 @@ function renderEmailTable(list) {
       }
       if (rawValue) {
         cell.classList.add('cell-copy');
-        cell.title = `Click to copy ${String(label).toLowerCase()}`;
+        if (index > 0) cell.title = `Click to copy ${String(label).toLowerCase()}`;
         cell.addEventListener('click', () => copyCell(rawValue, String(label)));
       }
+      if (index === 0) attachPeek(cell, email);
       row.appendChild(cell);
     });
     const actions = document.createElement('td');
@@ -893,11 +1024,11 @@ function renderEmailDetailView(list, searchTerm) {
   note.className = 'email-detail-note';
   note.textContent = 'Read-only record details. Red lines show previous values; green lines show the recorded new values.';
   container.appendChild(note);
-  const emails = emailsFor(list);
+  const emails = visibleRecords(list);
   if (emails.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'empty-state';
-    empty.textContent = 'No email records in this list yet.';
+    empty.textContent = emailsFor(list).length === 0 ? 'No email records in this list yet.' : 'No records match the current filters.';
     container.appendChild(empty);
     return;
   }
@@ -1196,7 +1327,8 @@ async function deleteEmail(id) {
     danger: true
   });
   if (!confirmed) return;
-  if (!inBad) moveRecordsToBad(list, [email]);
+  if (inBad) logTrendExit('deleted', [email], list);
+  else moveRecordsToBad(list, [email]);
   list.data.email_list = emailsFor(list).filter((record) => record.id !== id);
   updateListMetadata(list);
   render();
@@ -1270,16 +1402,19 @@ async function createListFromForm(event) {
     const confirmed = await confirmProxyTrim(proxies.length, emails.length);
     if (!confirmed) return;
   }
+  const listComments = byId('newListComments').value.trim();
   emails.forEach((email, index) => {
     if (proxies.length > 0) {
       email.proxy = proxies[index];
     }
+    // The sub list comment is the default comment of its emails; a comment given in the import wins.
+    if (!email.comments) email.comments = listComments;
   });
 
   const list = {
     name,
     tag,
-    comments: byId('newListComments').value.trim(),
+    comments: listComments,
     the_last_update_name: '',
     created_date: now(),
     last_edit_date: now(),
@@ -1492,6 +1627,7 @@ const modalCloseButtons = {
   assignProxiesForm: 'cancelAssignProxiesBtn',
   removeRecordsForm: 'cancelRemoveRecordsBtn',
   moveEmailForm: 'cancelMoveEmailBtn',
+  bulkEditForm: 'cancelBulkEditBtn',
   emailForm: 'cancelEmailBtn',
   emailHistoryPanel: 'closeEmailHistoryBtn'
 };
@@ -1599,7 +1735,7 @@ byId('listForm').addEventListener('input', (event) => {
     list[field] = event.target.value;
     list.last_edit_date = now();
     byId('pageTitle').textContent = list.name || 'Untitled list';
-    byId('pageSubtitle').textContent = `${list.tag ? `${list.tag} · ` : ''}${emailsFor(list).length} email records`;
+    byId('pageSubtitle').textContent = `${list.tag ? `${list.tag} · ` : ''}${emailsFor(list).length} email records${list.active && datasetKey !== 'bad' ? ' · Active' : ''}`;
     renderListNav();
     scheduleAutosave();
   }
@@ -1637,7 +1773,8 @@ byId('deleteListBtn').addEventListener('click', async () => {
     danger: true
   });
   if (!confirmed) return;
-  if (!inBad) moveRecordsToBad(list, emailsFor(list));
+  if (inBad) logTrendExit('deleted', emailsFor(list), list);
+  else moveRecordsToBad(list, emailsFor(list));
   appData.all_sub_lists = appData.all_sub_lists.filter((item) => item.id !== list.id);
   selectedListId = appData.all_sub_lists.length ? appData.all_sub_lists[0].id : null;
   resetEmailForm();
@@ -1649,6 +1786,8 @@ byId('addEmailBtn').addEventListener('click', () => {
   editingEmailId = null;
   byId('emailForm').reset();
   byId('emailFormTitle').textContent = 'New email record';
+  const currentSubList = currentList();
+  byId('emailComments').value = currentSubList ? String(currentSubList.comments || '') : '';
   byId('emailForm').hidden = false;
   byId('emailAddress').focus();
 });
@@ -1707,12 +1846,27 @@ byId('detailViewBtn').addEventListener('click', () => {
   emailView = 'detail';
   render();
 });
+byId('pickListsBtn').addEventListener('click', () => {
+  listPickMode = !listPickMode;
+  if (!listPickMode) selectedExportListIds.clear();
+  render();
+});
+byId('clearListExportBtn').addEventListener('click', () => {
+  selectedExportListIds.clear();
+  render();
+});
+const exportLabel = ({ records, kind, lists }) => {
+  const records_ = `${records.length} record${records.length === 1 ? '' : 's'}`;
+  if (kind === 'lists') return `${records_} from ${lists.length} list${lists.length === 1 ? '' : 's'}`;
+  return `${records.length} ${kind === 'all' ? '' : `${kind} `}record${records.length === 1 ? '' : 's'}`.replace('  ', ' ');
+};
 byId('copyExcelBtn').addEventListener('click', async () => {
   const list = currentList();
   if (!list) return;
+  const exported = exportRecords(list);
   try {
-    await ipcRenderer.invoke('clipboard:write', dataUtils.formatEmailData(emailsFor(list), '\t'));
-    setStatus('Copied Excel-formatted data to the clipboard.');
+    await ipcRenderer.invoke('clipboard:write', dataUtils.formatEmailData(exported.records, '\t'));
+    setStatus(`Copied ${exportLabel(exported)} in Excel format to the clipboard.`);
   } catch (error) {
     setStatus(`Could not copy data: ${error.message}`, true);
   }
@@ -1720,9 +1874,10 @@ byId('copyExcelBtn').addEventListener('click', async () => {
 byId('copyRawBtn').addEventListener('click', async () => {
   const list = currentList();
   if (!list) return;
+  const exported = exportRecords(list);
   try {
-    await ipcRenderer.invoke('clipboard:write', dataUtils.formatRawCopyData(emailsFor(list)));
-    setStatus('Copied raw data to the clipboard.');
+    await ipcRenderer.invoke('clipboard:write', dataUtils.formatRawCopyData(exported.records));
+    setStatus(`Copied ${exportLabel(exported)} as raw text to the clipboard.`);
   } catch (error) {
     setStatus(`Could not copy data: ${error.message}`, true);
   }
@@ -1730,11 +1885,14 @@ byId('copyRawBtn').addEventListener('click', async () => {
 byId('exportExcelBtn').addEventListener('click', async () => {
   const list = currentList();
   if (!list) return;
+  const exported = exportRecords(list);
   try {
     const response = await ipcRenderer.invoke('data:export-excel', {
-      name: list.name,
+      name: exported.kind === 'lists'
+        ? (exported.lists.length === 1 ? exported.lists[0].name : `${exported.lists.length} selected lists`)
+        : exported.kind === 'all' ? list.name : `${list.name} - ${exported.kind}`,
       tag: list.tag,
-      email_list: emailsFor(list)
+      email_list: exported.records
     });
     if (!response.canceled) setStatus(`Downloaded Excel file to ${response.filePath}.`);
   } catch (error) {
@@ -2014,14 +2172,284 @@ async function deleteActionList(group) {
 
 byId('newActionListBtn').addEventListener('click', createActionList);
 
-// ---- Move an email to another sub list ----
-let movingEmailId = null;
+// ---- Record filters, selection, hover details ----
+const fieldLabels = Object.fromEntries(dataUtils.getEmailColumns());
+
+function visibleRecords(list) {
+  const term = byId('recordFilter').value.trim().toLowerCase();
+  return emailsFor(list).filter((email) => {
+    if (term && !recordFilterFields.some((field) => String(email[field] || '').toLowerCase().includes(term))) return false;
+    if (changedFilter.size > 0) {
+      const history = Array.isArray(email.change_history) ? email.change_history : [];
+      if (changedFilter.has('never')) return history.length === 0;
+      return history.some((change) => changedFilter.has(change.field));
+    }
+    return true;
+  });
+}
+const filtersActive = () => Boolean(byId('recordFilter').value.trim()) || changedFilter.size > 0;
+
+// What Export copies: every record of the sub lists ticked in the sidebar, otherwise the selected records,
+// otherwise whatever passes the filters, otherwise everything.
+function exportRecords(list) {
+  const pickedLists = pickedExportLists();
+  if (pickedLists.length > 0) {
+    return { records: pickedLists.flatMap((item) => emailsFor(item)), kind: 'lists', lists: pickedLists };
+  }
+  const selected = emailsFor(list).filter((email) => selectedRecordIds.has(email.id));
+  if (selected.length > 0) return { records: selected, kind: 'selected' };
+  return { records: visibleRecords(list), kind: filtersActive() ? 'filtered' : 'all' };
+}
+
+function renderChangedFilterMenu(emails) {
+  const menu = byId('changedFilterList');
+  menu.replaceChildren();
+  const counts = {};
+  let never = 0;
+  emails.forEach((email) => {
+    const history = Array.isArray(email.change_history) ? email.change_history : [];
+    if (history.length === 0) never += 1;
+    new Set(history.map((change) => change.field)).forEach((field) => { counts[field] = (counts[field] || 0) + 1; });
+  });
+  const addOption = (key, label, count) => {
+    const item = document.createElement('label');
+    item.className = 'menu-check';
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.checked = changedFilter.has(key);
+    box.addEventListener('change', () => {
+      if (key === 'never') {
+        changedFilter.clear();
+        if (box.checked) changedFilter.add('never');
+      } else {
+        changedFilter.delete('never');
+        if (box.checked) changedFilter.add(key);
+        else changedFilter.delete(key);
+      }
+      const list = currentList();
+      if (list) renderEmailTable(list);
+    });
+    const text = document.createElement('span');
+    text.textContent = label;
+    const badge = document.createElement('span');
+    badge.className = 'list-count';
+    badge.textContent = String(count);
+    item.append(box, text, badge);
+    menu.appendChild(item);
+  };
+  changedFilterOptions.forEach(([key, label]) => addOption(key, label, counts[key] || 0));
+  menu.appendChild(Object.assign(document.createElement('div'), { className: 'menu-divider' }));
+  addOption('never', 'Never changed', never);
+  const clear = document.createElement('button');
+  clear.type = 'button';
+  clear.className = 'menu-item';
+  clear.textContent = 'Clear changed filter';
+  clear.disabled = changedFilter.size === 0;
+  clear.addEventListener('click', () => {
+    changedFilter.clear();
+    const list = currentList();
+    if (list) renderEmailTable(list);
+  });
+  menu.appendChild(clear);
+  const summary = byId('changedFilterSummary');
+  const names = [...changedFilter].map((key) => (key === 'never' ? 'Never changed' : (changedFilterOptions.find(([k]) => k === key) || [key, key])[1].replace(' changed', '')));
+  summary.textContent = names.length === 0 ? 'Changed' : names.length <= 2 ? `Changed: ${names.join(', ')}` : `Changed: ${names.length} fields`;
+  summary.classList.toggle('button-primary', names.length > 0);
+}
+
+function renderSelectionBar() {
+  const count = selectedRecordIds.size;
+  byId('selectionBar').hidden = !(count > 0 && datasetKey !== 'bad' && emailView === 'excel');
+  byId('selectionCount').textContent = `${count} selected`;
+}
+
+const selectedRecords = (list) => emailsFor(list).filter((email) => selectedRecordIds.has(email.id));
+
+byId('clearSelectionBtn').addEventListener('click', () => {
+  selectedRecordIds.clear();
+  const list = currentList();
+  if (list) renderEmailTable(list);
+});
+
+// Hover details for an email in the table
+const recordPeek = byId('recordPeek');
+let peekTimer = null;
+let peekPoint = { x: 0, y: 0 };
+function hidePeek() {
+  clearTimeout(peekTimer);
+  peekTimer = null;
+  recordPeek.hidden = true;
+}
+function placePeek() {
+  const width = recordPeek.offsetWidth;
+  const height = recordPeek.offsetHeight;
+  let left = peekPoint.x + 16;
+  let top = peekPoint.y + 16;
+  if (left + width > window.innerWidth - 8) left = Math.max(8, peekPoint.x - width - 16);
+  if (top + height > window.innerHeight - 8) top = Math.max(8, window.innerHeight - height - 8);
+  recordPeek.style.left = `${left}px`;
+  recordPeek.style.top = `${top}px`;
+}
+function showPeek(email) {
+  recordPeek.replaceChildren();
+  const title = document.createElement('strong');
+  title.className = 'peek-title';
+  title.textContent = email.email;
+  recordPeek.appendChild(title);
+  const grid = document.createElement('dl');
+  grid.className = 'peek-grid';
+  const add = (label, value, secret) => {
+    const text = String(value || '');
+    const dt = document.createElement('dt');
+    dt.textContent = label;
+    const dd = document.createElement('dd');
+    dd.textContent = !text ? '—' : secret && !showSecrets ? '••••••••' : text;
+    grid.append(dt, dd);
+  };
+  add('Password', email.password, true);
+  add('Proxy', email.proxy);
+  add('Proxy port', email.proxy_port);
+  add('Backup email', email.backup_email);
+  add('Authentication code', email.authontication_code, true);
+  add('Backup code', email.backup_code, true);
+  add('Created', email.created_at);
+  add('Last edited', email.last_time_edited);
+  const history = Array.isArray(email.change_history) ? email.change_history : [];
+  add('Last changed field', email.the_last_update_key ? (fieldLabels[email.the_last_update_key] || email.the_last_update_key) : '');
+  add('Times changed', history.length ? String(history.length) : 'Never');
+  if (email.comments) add('Comments', email.comments);
+  recordPeek.appendChild(grid);
+  if (history.length > 0) {
+    const heading = document.createElement('div');
+    heading.className = 'peek-subtitle';
+    heading.textContent = 'Recent changes';
+    recordPeek.appendChild(heading);
+    history.slice(-3).reverse().forEach((change) => {
+      const line = document.createElement('div');
+      line.className = 'peek-change';
+      const secret = secretFields.has(change.field);
+      const values = change.new_value !== undefined && (!secret || showSecrets)
+        ? `: ${change.previous_value || '—'} → ${change.new_value || '—'}`
+        : '';
+      line.textContent = `${fieldLabels[change.field] || change.field}${values}${change.changed_at ? ` · ${change.changed_at}` : ''}`;
+      recordPeek.appendChild(line);
+    });
+  }
+  const hint = document.createElement('div');
+  hint.className = 'peek-hint';
+  hint.textContent = 'Click a cell to copy it.';
+  recordPeek.appendChild(hint);
+  recordPeek.hidden = false;
+  placePeek();
+}
+function attachPeek(cell, email) {
+  cell.addEventListener('mouseenter', (event) => {
+    peekPoint = { x: event.clientX, y: event.clientY };
+    clearTimeout(peekTimer);
+    peekTimer = setTimeout(() => showPeek(email), 280);
+  });
+  cell.addEventListener('mousemove', (event) => {
+    peekPoint = { x: event.clientX, y: event.clientY };
+    if (!recordPeek.hidden) placePeek();
+  });
+  cell.addEventListener('mouseleave', hidePeek);
+}
+byId('emailTable').addEventListener('scroll', hidePeek);
+window.addEventListener('blur', hidePeek);
+
+// Sidebar: show only active (starred) sub lists
+byId('activeOnlyBtn').addEventListener('click', () => {
+  showActiveOnly = !showActiveOnly;
+  byId('activeOnlyBtn').setAttribute('aria-pressed', String(showActiveOnly));
+  byId('activeOnlyBtn').classList.toggle('is-on', showActiveOnly);
+  renderListNav();
+});
+
+// ---- Bulk edit for the selected records ----
+byId('bulkEditSelectedBtn').addEventListener('click', () => {
+  const list = currentList();
+  if (!list || datasetKey === 'bad') return;
+  const count = selectedRecords(list).length;
+  if (count === 0) return;
+  resetEmailForm();
+  ['updateRecordsForm', 'assignProxiesForm', 'removeRecordsForm', 'moveEmailForm'].forEach((id) => { byId(id).hidden = true; });
+  byId('bulkEditText').textContent = `The new value is applied to the ${count} selected record${count === 1 ? '' : 's'}. Each change is saved in the record's history.`;
+  byId('bulkEditValue').value = '';
+  byId('bulkEditForm').hidden = false;
+  byId('bulkEditField').focus();
+});
+byId('cancelBulkEditBtn').addEventListener('click', () => { byId('bulkEditForm').hidden = true; });
+byId('bulkEditForm').addEventListener('submit', (event) => {
+  event.preventDefault();
+  const list = currentList();
+  if (!list || datasetKey === 'bad') return;
+  const records = selectedRecords(list);
+  if (records.length === 0) return;
+  const field = byId('bulkEditField').value;
+  const raw = byId('bulkEditValue').value.trim();
+  let value = raw;
+  if (field === 'authontication_code') value = dataUtils.normalizeAuthCode(raw);
+  else if (field === 'backup_email') {
+    value = dataUtils.normalizeBackupEmail(raw);
+    if (raw && !value) {
+      setStatus('That is not a valid email address for the backup email.', true);
+      return;
+    }
+  } else if (field === 'proxy_port') value = dataUtils.normalizeProxyPort(raw);
+  else if (field === 'password' && !raw) {
+    setStatus('The password cannot be empty.', true);
+    return;
+  }
+  const editedAt = now();
+  let changed = 0;
+  records.forEach((record) => {
+    if (String(record[field] || '') === value) return;
+    dataUtils.appendEmailChangeHistory(record, field, record[field], editedAt, value);
+    record[field] = value;
+    record.the_last_update_key = field;
+    record.last_time_edited = editedAt;
+    changed += 1;
+  });
+  if (changed > 0) updateListMetadata(list);
+  byId('bulkEditForm').hidden = true;
+  render();
+  setStatus(`${fieldLabels[field]} updated on ${changed} record${changed === 1 ? '' : 's'}${changed < records.length ? ` (${records.length - changed} already had that value)` : ''}.`);
+});
+
+byId('bulkDeleteSelectedBtn').addEventListener('click', async () => {
+  const list = currentList();
+  if (!list || datasetKey === 'bad') return;
+  const records = selectedRecords(list);
+  if (records.length === 0) return;
+  if (!badPersistenceReady) {
+    setStatus('Cannot delete: data/badRecords.json could not be loaded, so these records would be lost. Fix or remove that file and restart.', true);
+    return;
+  }
+  const confirmed = await askConfirm({
+    title: `Move ${records.length} record${records.length === 1 ? '' : 's'} to Bad Records?`,
+    message: `The ${records.length} selected record${records.length === 1 ? '' : 's'} will be removed from "${list.name}" and kept in Bad Records, where you can restore them.`,
+    confirmLabel: 'Move to Bad Records',
+    kind: 'danger',
+    danger: true
+  });
+  if (!confirmed) return;
+  moveRecordsToBad(list, records);
+  const ids = new Set(records.map((record) => record.id));
+  list.data.email_list = emailsFor(list).filter((record) => !ids.has(record.id));
+  selectedRecordIds.clear();
+  updateListMetadata(list);
+  render();
+  setStatus(`Moved ${records.length} record${records.length === 1 ? '' : 's'} to Bad Records.`);
+});
+
+// ---- Move emails to another sub list (one email or the selected ones) ----
+let movingEmailIds = [];
 const tagKey = (list) => String(list.tag || '').trim().toLowerCase();
 const tagLabel = (list) => String(list.tag || '').trim() || 'Untagged';
 
-function startMoveEmail(email) {
+function startMoveEmails(emails) {
   const source = currentList();
-  if (!source || datasetKey === 'bad') return;
+  if (!source || datasetKey === 'bad' || emails.length === 0) return;
   const targets = mainData.all_sub_lists.filter((list) => list !== source);
   if (targets.length === 0) {
     setStatus('Create another sub list first, then you can move emails to it.', true);
@@ -2052,14 +2480,21 @@ function startMoveEmail(email) {
       });
       select.appendChild(optgroup);
     });
-  movingEmailId = email.id;
-  byId('moveEmailText').textContent = `Move ${email.email} out of "${source.name}" (${tagLabel(source)}).`;
+  movingEmailIds = emails.map((email) => email.id);
+  byId('moveEmailText').textContent = emails.length === 1
+    ? `Move ${emails[0].email} out of "${source.name}" (${tagLabel(source)}).`
+    : `Move the ${emails.length} selected emails out of "${source.name}" (${tagLabel(source)}).`;
   byId('moveEmailTagNote').textContent = '';
   resetEmailForm();
-  ['updateRecordsForm', 'assignProxiesForm', 'removeRecordsForm'].forEach((id) => { byId(id).hidden = true; });
+  ['updateRecordsForm', 'assignProxiesForm', 'removeRecordsForm', 'bulkEditForm'].forEach((id) => { byId(id).hidden = true; });
   byId('moveEmailForm').hidden = false;
   select.focus();
 }
+const startMoveEmail = (email) => startMoveEmails([email]);
+byId('bulkMoveSelectedBtn').addEventListener('click', () => {
+  const list = currentList();
+  if (list) startMoveEmails(selectedRecords(list));
+});
 
 byId('moveEmailTarget').addEventListener('change', () => {
   const source = currentList();
@@ -2073,42 +2508,50 @@ async function moveEmailToList(event) {
   event.preventDefault();
   const source = currentList();
   if (!source || datasetKey === 'bad') return;
-  const email = emailsFor(source).find((record) => record.id === movingEmailId);
   const target = mainData.all_sub_lists.find((list) => list.id === byId('moveEmailTarget').value);
-  if (!email) return;
+  const wanted = new Set(movingEmailIds);
+  const records = emailsFor(source).filter((record) => wanted.has(record.id));
+  if (records.length === 0) return;
   if (!target) {
     setStatus('Choose the sub list to move the email to.', true);
     return;
   }
-  const duplicate = emailsFor(target).some((record) => String(record.email).trim().toLowerCase() === String(email.email).trim().toLowerCase());
-  if (duplicate) {
-    setStatus(`${email.email} already exists in "${target.name}", so it was not moved.`, true);
+  const existing = new Set(emailsFor(target).map((record) => String(record.email).trim().toLowerCase()));
+  const movable = records.filter((record) => !existing.has(String(record.email).trim().toLowerCase()));
+  const skipped = records.length - movable.length;
+  if (movable.length === 0) {
+    setStatus(records.length === 1
+      ? `${records[0].email} already exists in "${target.name}", so it was not moved.`
+      : `All ${records.length} emails already exist in "${target.name}", so nothing was moved.`, true);
     return;
   }
   if (tagKey(source) !== tagKey(target)) {
+    const subject = movable.length === 1 ? movable[0].email : `${movable.length} emails`;
     const confirmed = await askConfirm({
       title: 'Different tag',
       message: `"${source.name}" is in the tag "${tagLabel(source)}", but "${target.name}" is in the tag "${tagLabel(target)}". `
-        + `${email.email} will leave its current tag and join the other one. Press OK to move it anyway.`,
+        + `${subject} will leave the current tag and join the other one. Press OK to move ${movable.length === 1 ? 'it' : 'them'} anyway.`,
       confirmLabel: 'OK',
       kind: 'danger'
     });
     if (!confirmed) return;
   }
-  source.data.email_list = emailsFor(source).filter((record) => record.id !== email.id);
-  email.tag = target.tag;
-  target.data.email_list = emailsFor(target).concat(email);
+  const moving = new Set(movable.map((record) => record.id));
+  source.data.email_list = emailsFor(source).filter((record) => !moving.has(record.id));
+  movable.forEach((record) => { record.tag = target.tag; });
+  target.data.email_list = emailsFor(target).concat(movable);
+  movable.forEach((record) => selectedRecordIds.delete(record.id));
   updateListMetadata(source);
   updateListMetadata(target);
-  movingEmailId = null;
+  movingEmailIds = [];
   byId('moveEmailForm').hidden = true;
   render();
-  setStatus(`Moved ${email.email} to "${target.name}".`);
+  setStatus(`Moved ${movable.length === 1 ? movable[0].email : `${movable.length} emails`} to "${target.name}"${skipped ? ` (${skipped} skipped: already in that list)` : ''}.`);
 }
 
 byId('moveEmailForm').addEventListener('submit', moveEmailToList);
 byId('cancelMoveEmailBtn').addEventListener('click', () => {
-  movingEmailId = null;
+  movingEmailIds = [];
   byId('moveEmailForm').hidden = true;
 });
 
@@ -2128,6 +2571,27 @@ function trendDay(value) {
 const dayToTime = (day) => Date.UTC(Number(day.slice(0, 4)), Number(day.slice(5, 7)) - 1, Number(day.slice(8, 10)));
 const timeToDay = (time) => new Date(time).toISOString().slice(0, 10);
 
+const trendCreatedDay = (record, list) => trendDay(record.created_at) || trendDay(record.last_time_edited) || trendDay(list.created_date) || now().slice(0, 10);
+
+function trendMovedDay(record, list) {
+  const created = trendCreatedDay(record, list);
+  const moved = trendDay(record.moved_to_bad_at) || trendDay(list.last_edit_date) || created;
+  return moved < created ? created : moved;
+}
+
+// The chart is rebuilt from the records that still exist, so a record that leaves Bad Records (deleted for
+// good, or restored to Main) would rewrite the past. A small event keeps its part of the history; the events
+// are saved in badRecords.json (trend_events).
+function logTrendExit(type, records, list) {
+  if (!Array.isArray(badData.trend_events)) badData.trend_events = [];
+  const at = now().slice(0, 10);
+  records.forEach((record) => {
+    const created = trendCreatedDay(record, list);
+    const moved = trendMovedDay(record, list);
+    badData.trend_events.push({ type, created, moved, at: at < moved ? moved : at });
+  });
+}
+
 function buildTrendSeries() {
   const today = now().slice(0, 10);
   const deltas = new Map(); // day -> { good, bad }
@@ -2137,15 +2601,28 @@ function buildTrendSeries() {
     entry.bad += bad;
     deltas.set(day, entry);
   };
-  const createdDay = (record, list) => trendDay(record.created_at) || trendDay(record.last_time_edited) || trendDay(list.created_date) || today;
+  const createdDay = (record, list) => trendCreatedDay(record, list);
   mainData.all_sub_lists.forEach((list) => emailsFor(list).forEach((record) => bump(createdDay(record, list), 1, 0)));
   badData.all_sub_lists.forEach((list) => emailsFor(list).forEach((record) => {
     const created = createdDay(record, list);
-    let moved = trendDay(record.moved_to_bad_at) || trendDay(list.last_edit_date) || created;
-    if (moved < created) moved = created;
+    const moved = trendMovedDay(record, list);
     bump(created, 1, 0);
     bump(moved, -1, 1);
   }));
+  (Array.isArray(badData.trend_events) ? badData.trend_events : []).forEach((event) => {
+    const [created, moved, at] = [event && event.created, event && event.moved, event && event.at].map(trendDay);
+    if (!created || !moved || !at) return;
+    if (event.type === 'deleted') {
+      // Counted as good, then bad, exactly as before; the bad count drops on the day it was deleted.
+      bump(created, 1, 0);
+      bump(moved, -1, 1);
+      bump(at, 0, -1);
+    } else if (event.type === 'restored') {
+      // Main counts it as good from its creation day; the bad period it spent in Bad Records is put back.
+      bump(moved, -1, 1);
+      bump(at, 1, -1);
+    }
+  });
   if (deltas.size === 0) return { days: [], good: [], bad: [], goodChange: [], badChange: [] };
 
   const first = [...deltas.keys()].sort()[0];

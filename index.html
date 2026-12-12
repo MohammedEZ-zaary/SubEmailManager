@@ -152,13 +152,14 @@
     .form-grid.list-details-form-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; align-items: end; }
     .list-details-form-grid .field label { margin-bottom: 4px; }
     #listComments { height: 38px; min-height: 38px; resize: vertical; }
-    .list-workspace-grid { display: grid; flex: 1; grid-template-columns: minmax(0, 1fr) minmax(270px, 320px); align-items: stretch; gap: 16px; min-height: 0; overflow: hidden; }
-    .list-workspace-grid > .panel { display: flex; height: 100%; min-width: 0; min-height: 0; flex-direction: column; overflow: hidden; margin-bottom: 0; }
-    #assignedActionsPanel { height: 50%; align-self: start; }
+    .list-workspace-grid { display: flex; flex: 1; flex-direction: column; gap: 16px; min-height: 0; overflow-y: auto; padding-bottom: 4px; }
+    .list-workspace-grid > .panel { flex: 0 0 auto; min-width: 0; margin-bottom: 0; }
+    #emailRecordsPanel { display: flex; flex-direction: column; height: clamp(460px, 74vh, 920px); min-height: 0; overflow: hidden; }
+    #assignedActionsPanel { height: auto; }
     #emailTable { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--line); border-radius: 12px; }
     #rawDataView { flex: 1; min-height: 0; resize: none; overflow: auto; }
     #emailDetailView { display: flex; flex: 1; min-height: 0; flex-direction: column; gap: 12px; overflow: auto; }
-    #emailHistoryPanel, #updateRecordsForm, #assignProxiesForm, #removeRecordsForm, #moveEmailForm, #emailForm { flex: 0 1 55%; min-height: 0; overflow-y: auto; }
+    #emailHistoryPanel, #updateRecordsForm, #assignProxiesForm, #removeRecordsForm, #moveEmailForm, #bulkEditForm, #emailForm { flex: 0 1 55%; min-height: 0; overflow-y: auto; }
 
     .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 20px; }
     .stat-card, .panel { background: var(--surface); border: 1px solid var(--glass-border); border-radius: 16px; box-shadow: var(--shadow); backdrop-filter: blur(22px) saturate(160%); -webkit-backdrop-filter: blur(22px) saturate(160%); }
@@ -208,7 +209,7 @@
     .action-remove { padding: 0 3px; color: var(--muted); background: transparent; border: 0; border-radius: 4px; font-size: 15px; line-height: 1; }
     .action-remove:hover { color: var(--danger); }
     .settings-section { margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--line); }
-    .assigned-list { display: flex; flex: 1; min-height: 0; flex-direction: column; gap: 9px; overflow-y: auto; }
+    .assigned-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); align-items: start; gap: 12px; }
     .assigned-day-group { display: grid; flex: 0 0 auto; gap: 7px; padding: 10px; background: var(--surface-soft); border: 1px solid var(--line); border-radius: 12px; }
     .assigned-day-group h3 { margin: 0; font-size: 12px; }
     .assigned-day-select { width: 100%; min-height: 32px; padding: 6px 8px; color: var(--input-text); background: var(--input-bg); border: 1px solid var(--glass-border); border-radius: 9px; }
@@ -327,6 +328,39 @@
     .restore-btn { color: var(--active-text); }
     .restore-btn:hover { color: var(--active-text); background: var(--active-bg); }
 
+    /* ---- selection, filters, stars, hover card ---- */
+    .menu-list-left { right: auto; left: 0; }
+    .menu-check { display: flex; align-items: center; gap: 9px; padding: 7px 10px; color: var(--text-secondary); border-radius: 8px; font-size: 12px; cursor: pointer; }
+    .menu-check:hover { color: var(--active-text); background: var(--active-bg); }
+    .menu-check input { margin: 0; accent-color: var(--blue); }
+    .menu-check span:nth-child(2) { flex: 1; }
+    .menu-divider { height: 1px; margin: 4px 2px; background: var(--line); }
+    .selection-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; padding: 8px 12px; background: var(--active-bg); border: 1px solid color-mix(in srgb, var(--blue) 28%, transparent); border-radius: 12px; }
+    .selection-bar strong { margin-right: auto; color: var(--active-text); font-size: 12px; }
+    .table-wrap th.select-cell, .table-wrap td.select-cell { width: 34px; min-width: 34px; padding-right: 0; text-align: center; }
+    .select-cell input { margin: 0; accent-color: var(--blue); cursor: pointer; }
+    .row-selected td { background: color-mix(in srgb, var(--blue) 12%, transparent); }
+    .list-nav-row { display: flex; align-items: center; gap: 2px; }
+    .list-nav-row .list-nav-item { flex: 1; min-width: 0; width: auto; }
+    .list-pick { flex: 0 0 auto; width: 15px; height: 15px; margin: 0 4px 0 6px; accent-color: var(--blue); cursor: pointer; }
+    .list-export-bar { display: flex; align-items: center; gap: 8px; margin: 8px 0 0; padding: 7px 10px; background: var(--active-bg); border: 1px solid color-mix(in srgb, var(--blue) 28%, transparent); border-radius: 10px; font-size: 11px; }
+    .list-export-bar[hidden] { display: none; }
+    .list-export-bar strong { margin-right: auto; color: var(--active-text); font-weight: 650; }
+    .list-star { flex: 0 0 auto; width: 30px; height: 30px; padding: 0; color: var(--muted); background: transparent; border: 0; border-radius: 8px; font-size: 17px; line-height: 1; opacity: .75; }
+    .list-star:hover { color: #e0a100; background: var(--surface-hover); opacity: 1; }
+    .list-star.is-active { color: #f0b100; opacity: 1; text-shadow: 0 1px 6px rgba(240, 177, 0, .45); }
+    .active-only-btn { width: 100%; margin: -4px 0 10px; padding: 6px 10px; color: var(--muted); text-align: left; background: transparent; border: 1px dashed var(--line); border-radius: 9px; font-size: 11px; font-weight: 600; }
+    .active-only-btn:hover { color: var(--text-secondary); background: var(--surface-hover); }
+    .active-only-btn.is-on { color: var(--active-text); background: var(--active-bg); border: 1px solid color-mix(in srgb, var(--blue) 28%, transparent); }
+    .record-peek { position: fixed; z-index: 60; width: 330px; max-width: calc(100vw - 24px); padding: 12px 14px; color: var(--text); background: var(--surface-solid); border: 1px solid var(--glass-border); border-radius: 12px; box-shadow: 0 14px 40px rgba(20, 30, 80, .28); font-size: 12px; pointer-events: none; }
+    .peek-title { display: block; margin-bottom: 8px; overflow-wrap: anywhere; font-size: 13px; }
+    .peek-grid { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; margin: 0; }
+    .peek-grid dt { color: var(--muted); }
+    .peek-grid dd { margin: 0; overflow-wrap: anywhere; }
+    .peek-subtitle { margin: 10px 0 4px; color: var(--muted); font-weight: 650; }
+    .peek-change { padding: 3px 0; color: var(--text-secondary); overflow-wrap: anywhere; }
+    .peek-hint { margin-top: 9px; padding-top: 7px; color: var(--muted); border-top: 1px solid var(--line); font-size: 11px; }
+
     /* ---- insights trend chart ---- */
     .trend-controls { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
     .trend-legend { display: flex; gap: 18px; margin: 0 0 8px; color: var(--text-secondary); font-size: 12px; font-weight: 600; }
@@ -426,9 +460,7 @@
       .form-grid.list-details-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
     @media (max-width: 900px) {
-      .list-workspace-grid { display: block; overflow-y: auto; }
-      #emailRecordsPanel { height: 70vh; margin-bottom: 16px; }
-      #assignedActionsPanel { height: 35vh; }
+      #emailRecordsPanel { height: 70vh; }
     }
     @media (max-width: 760px) {
       body { min-width: 360px; height: 100vh; overflow: hidden; }
@@ -467,7 +499,13 @@
       </nav>
       <div class="side-head"><p id="listsLabel" class="side-label">Subscription lists</p><button id="addListBtn" class="button button-primary button-quiet" type="button">＋ New list</button></div>
       <input id="listSearch" class="list-search" type="search" aria-label="Search subscription lists and records" placeholder="Search list, email, proxy…">
+      <button id="activeOnlyBtn" class="active-only-btn" type="button" aria-pressed="false" title="Show only the sub lists you starred as active">☆ Active lists only</button>
+      <button id="pickListsBtn" class="active-only-btn" type="button" aria-pressed="false" title="Show checkboxes to tick several lists and export them together (Ctrl+click a list does the same)">☐ Select lists for export</button>
       <nav id="listNav" class="list-nav" aria-label="Subscription lists"></nav>
+      <div id="listExportBar" class="list-export-bar" hidden>
+        <strong id="listExportCount"></strong>
+        <button id="clearListExportBtn" class="button button-quiet" type="button" title="Untick all lists">Clear</button>
+      </div>
       <div class="sidebar-bottom">
         <p class="schema-note">Changes save automatically. Use Export for a backup copy.</p>
       </div>
@@ -523,6 +561,10 @@
                   <button id="detailViewBtn" class="button button-quiet" type="button">Details</button>
                 </div>
                 <input id="recordFilter" class="record-filter" type="search" placeholder="Filter records…" aria-label="Filter email records">
+                <details id="changedFilterMenu" class="menu">
+                  <summary id="changedFilterSummary" class="button button-quiet" title="Show only records whose password, proxy, ... was changed, or that never changed">Changed</summary>
+                  <div id="changedFilterList" class="menu-list menu-list-left"></div>
+                </details>
                 <span id="recordCount" class="record-count"></span>
                 <div class="records-actions">
                   <button id="toggleSecretsBtn" class="button button-quiet" type="button" aria-pressed="false">Show secrets</button>
@@ -545,6 +587,13 @@
                   <button id="addEmailBtn" class="button button-primary button-quiet" type="button">＋ Add email</button>
                   <button id="restoreListBtn" class="button button-primary button-quiet" type="button" hidden>↩ Restore list</button>
                 </div>
+              </div>
+              <div id="selectionBar" class="selection-bar" hidden>
+                <strong id="selectionCount">0 selected</strong>
+                <button id="bulkEditSelectedBtn" class="button button-quiet" type="button">Edit a field…</button>
+                <button id="bulkMoveSelectedBtn" class="button button-quiet" type="button">Move to sub list…</button>
+                <button id="bulkDeleteSelectedBtn" class="button button-quiet button-danger" type="button">Move to Bad Records</button>
+                <button id="clearSelectionBtn" class="button button-quiet" type="button">Clear selection</button>
               </div>
               <div id="emailTable" class="table-wrap"></div>
               <textarea id="rawDataView" class="raw-data-view" aria-label="Raw email data" readonly hidden></textarea>
@@ -724,6 +773,28 @@
               <div class="panel-actions">
                 <button id="cancelUpdateBtn" class="button" type="button">Cancel</button>
                 <button class="button button-primary" type="submit">Apply updates</button>
+              </div>
+            </form>
+  <div id="recordPeek" class="record-peek" role="tooltip" hidden></div>
+  <form id="bulkEditForm" class="panel modal" role="dialog" aria-modal="true" hidden>
+              <div class="panel-heading">
+                <div><h2>Edit selected records</h2><p id="bulkEditText" class="panel-hint"></p></div>
+              </div>
+              <div class="form-grid">
+                <div class="field"><label for="bulkEditField">Field</label>
+                  <select id="bulkEditField">
+                    <option value="password">Password</option>
+                    <option value="proxy">Proxy</option>
+                    <option value="proxy_port">Proxy port</option>
+                    <option value="backup_email">Backup email</option>
+                    <option value="authontication_code">Authentication code</option>
+                    <option value="backup_code">Backup code</option>
+                  </select></div>
+                <div class="field"><label for="bulkEditValue">New value</label><input id="bulkEditValue" autocomplete="off" spellcheck="false" placeholder="Leave empty to clear (not for password)"></div>
+              </div>
+              <div class="panel-actions">
+                <button id="cancelBulkEditBtn" class="button" type="button">Cancel</button>
+                <button class="button button-primary" type="submit">Apply to selected</button>
               </div>
             </form>
   <form id="moveEmailForm" class="panel modal" role="dialog" aria-modal="true" hidden>
