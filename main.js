@@ -21,6 +21,9 @@ const dataDir = process.env.PORTABLE_EXECUTABLE_DIR
 const localDataPath = path.join(dataDir, 'data.json');
 const badDataPath = path.join(dataDir, 'badRecords.json');
 
+// Remote workers: their config file (remoteServerConfigData.json) and requests to the Remote Runner API.
+require('./remoteServer').register(ipcMain, dataDir);
+
 function createWindow() {
   // The built .exe already carries its icon (build/icon.ico); this sets it for `npm start` too.
   const iconPath = path.join(__dirname, 'build', 'icon.png');
