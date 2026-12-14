@@ -1,0 +1,75 @@
+/* Remote Server Settings (rs-*) and the Remote Actions page (ra-*). Uses the app's color variables. */
+
+/* ---------- shared status colors ---------- */
+.rs-pill, .ra-pill {
+  display: inline-block; padding: 2px 10px; color: var(--muted);
+  background: color-mix(in srgb, var(--muted) 14%, transparent);
+  border-radius: 999px; font-size: 11px; font-weight: 650; white-space: nowrap; text-transform: capitalize;
+}
+.rs-pill-ok, .ra-pill-completed, .ra-pill-success { color: var(--ok); background: color-mix(in srgb, var(--ok) 15%, transparent); }
+.rs-pill-error, .ra-pill-failed { color: var(--danger); background: color-mix(in srgb, var(--danger) 15%, transparent); }
+.rs-pill-testing, .ra-pill-running, .ra-pill-in_progress { color: var(--blue); background: color-mix(in srgb, var(--blue) 15%, transparent); }
+.rs-pill-warn, .ra-pill-cancelling, .ra-pill-cancelled, .ra-pill-interrupted { color: #b7791f; background: color-mix(in srgb, #f59e0b 18%, transparent); }
+
+/* ---------- Settings > Remote Server Settings ---------- */
+.rs-list { display: grid; gap: 12px; }
+.rs-card { padding: 14px; background: var(--surface-soft); border: 1px solid var(--line); border-radius: 14px; }
+.rs-card-head { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
+.rs-card-title { font-size: 14px; }
+.rs-card-actions { display: flex; gap: 8px; margin-left: auto; }
+.rs-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.rs-password { display: flex; gap: 8px; }
+.rs-password input { flex: 1; min-width: 0; }
+.rs-reveal { flex: 0 0 auto; padding: 0 12px; color: var(--text-secondary); background: transparent; border: 1px solid var(--line); border-radius: 10px; font-size: 12px; font-weight: 600; cursor: pointer; }
+.rs-reveal:hover { background: var(--surface-hover); }
+.rs-result { margin: 12px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.rs-result.is-ok { color: var(--ok); }
+.rs-result.is-warn { color: #b7791f; }
+.rs-result.is-error { color: var(--danger); }
+.rs-result.is-pending { color: var(--blue); }
+.rs-empty { margin: 0; padding: 18px; color: var(--muted); font-size: 13px; text-align: center; border: 1px dashed var(--line); border-radius: 12px; }
+#remoteServerMessage { margin: 10px 0 0; min-height: 16px; }
+#remoteServerMessage.is-error { color: var(--danger); }
+
+/* ---------- Remote Actions page ---------- */
+.ra-page { display: grid; gap: 16px; padding-bottom: 24px; }
+.ra-panel { margin: 0; }
+.ra-actions { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.ra-action-card { display: grid; gap: 4px; padding: 14px; color: var(--text); text-align: left; background: var(--surface-soft); border: 1px solid var(--line); border-radius: 14px; font: inherit; cursor: pointer; }
+.ra-action-card span { color: var(--muted); font-size: 12px; line-height: 1.45; }
+.ra-action-card.is-selected { background: var(--active-bg); border-color: color-mix(in srgb, var(--blue) 40%, transparent); box-shadow: inset 3px 0 0 var(--blue); }
+.ra-form-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-bottom: 14px; }
+.ra-hint { margin: 6px 0 0; color: var(--muted); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+.ra-link { padding: 0; color: var(--blue); background: none; border: 0; font: inherit; font-weight: 650; cursor: pointer; }
+.ra-link:hover { text-decoration: underline; }
+.ra-message { min-height: 16px; margin: 10px 0 0; color: var(--ok); font-size: 12px; }
+.ra-message.is-error { color: var(--danger); }
+
+.ra-lists { max-height: 240px; overflow-y: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--input-bg); scrollbar-width: thin; }
+.field .ra-list-row { display: flex; align-items: center; gap: 10px; margin: 0; padding: 9px 12px; color: var(--text); font-size: 13px; font-weight: 500; border-bottom: 1px solid var(--line); cursor: pointer; }
+.field .ra-list-row:last-child { border-bottom: 0; }
+.field .ra-list-row:hover { background: var(--surface-hover); }
+.field .ra-list-row input { flex: 0 0 auto; width: 16px; min-height: 0; height: 16px; padding: 0; accent-color: var(--blue); cursor: pointer; }
+.ra-list-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.ra-tag { flex: 0 0 auto; padding: 1px 9px; color: var(--active-text); background: var(--active-bg); border-radius: 999px; font-size: 11px; font-weight: 650; }
+.ra-tag.is-empty { color: var(--muted); background: color-mix(in srgb, var(--muted) 14%, transparent); font-weight: 500; }
+.ra-list-count { flex: 0 0 auto; min-width: 64px; color: var(--muted); font-size: 12px; text-align: right; }
+.ra-empty { margin: 0; padding: 16px; color: var(--muted); font-size: 13px; text-align: center; }
+
+.ra-warning { margin-top: 14px; padding: 12px 14px; color: var(--text); background: color-mix(in srgb, #f59e0b 14%, transparent); border: 1px solid color-mix(in srgb, #f59e0b 45%, transparent); border-radius: 12px; font-size: 12.5px; line-height: 1.5; }
+.ra-warning ul { margin: 6px 0; padding-left: 18px; }
+.ra-warning p { margin: 4px 0 0; }
+
+.ra-progress { height: 8px; overflow: hidden; background: color-mix(in srgb, var(--muted) 18%, transparent); border-radius: 999px; }
+.ra-progress-bar { width: 0; height: 100%; background: var(--blue); border-radius: 999px; transition: width .4s ease; }
+.ra-subtitle { margin: 18px 0 8px; font-size: 13px; }
+.ra-table-wrap { margin-top: 12px; overflow: auto; border: 1px solid var(--line); border-radius: 12px; scrollbar-width: thin; }
+.ra-results { max-height: 320px; }
+.ra-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.ra-table th { position: sticky; top: 0; padding: 8px 12px; color: var(--muted); text-align: left; background: var(--surface-solid); font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; white-space: nowrap; }
+.ra-table td { padding: 8px 12px; border-top: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
+.ra-empty-cell { color: var(--muted); text-align: center; }
+
+@media (max-width: 900px) {
+  .ra-form-grid, .rs-grid { grid-template-columns: 1fr; }
+}

@@ -4,44 +4,82 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Remote Actions</title>
-  <style>
-    :root {
-      color-scheme: light dark;
-      font-family: Inter, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-      --text: #141a2e;
-      --muted: #66728f;
-      --accent: #4169e1;
-      --line: rgba(44, 60, 120, .18);
-    }
-    @media (prefers-color-scheme: dark) {
-      :root { --text: #e9eefc; --muted: #8d97b8; --line: rgba(160, 178, 255, .2); }
-    }
-    html, body { height: 100%; margin: 0; background: transparent; }
-    body { display: flex; align-items: center; justify-content: center; color: var(--text); }
-    .box { padding: 28px 40px; text-align: center; border: 1px dashed var(--line); border-radius: 16px; }
-    h1 { margin: 0 0 6px; font-size: 20px; }
-    p { margin: 0; color: var(--muted); font-size: 14px; }
-    .tag { display: inline-block; margin-bottom: 12px; padding: 3px 10px; color: var(--accent); border: 1px solid var(--accent); border-radius: 999px; font-size: 11px; font-weight: 650; }
-  </style>
+  <link rel="stylesheet" href="remote.css">
 </head>
 <body>
-  <main class="box">
-    <span class="tag">Remote Actions</span>
-    <h1>Under development</h1>
-    <p>This page is not ready yet.</p>
-  </main>
-  <script>
-    // The app sends its current theme so this page matches light and dark mode.
-    window.addEventListener('message', (event) => {
-      const data = event.data;
-      if (!data || data.type !== 'theme') return;
-      const root = document.documentElement;
-      root.style.colorScheme = data.scheme === 'dark' ? 'dark' : 'light';
-      if (data.text) root.style.setProperty('--text', data.text);
-      if (data.muted) root.style.setProperty('--muted', data.muted);
-      if (data.accent) root.style.setProperty('--accent', data.accent);
-      if (data.line) root.style.setProperty('--line', data.line);
-    });
-  </script>
+  <!-- The app loads this page into the Remote Actions tab. Its behavior is in remoteActions.js. -->
+  <div id="remoteActionsPage" class="ra-page">
+
+    <section class="panel ra-panel">
+      <div class="panel-heading">
+        <div><h2>Available actions</h2><p class="panel-hint">Pick an action to run on a remote worker.</p></div>
+      </div>
+      <div class="ra-actions" role="tablist" aria-label="Available actions">
+        <button id="raActionNewsletters" class="ra-action-card is-selected" type="button" role="tab" aria-selected="true">
+          <strong>Newsletter subscription</strong>
+          <span>Subscribe the emails of your sub lists to newsletters on a worker.</span>
+        </button>
+      </div>
+    </section>
+
+    <section class="panel ra-panel" aria-labelledby="raFormTitle">
+      <div class="panel-heading">
+        <div><h2 id="raFormTitle">Newsletter subscription</h2><p class="panel-hint">Choose the worker, the sub lists and how many newsletters each email subscribes to.</p></div>
+      </div>
+
+      <div class="ra-form-grid">
+        <div class="field">
+          <label for="raWorker">Worker tag</label>
+          <select id="raWorker"></select>
+          <p id="raWorkerHint" class="ra-hint"></p>
+        </div>
+        <div class="field">
+          <label for="raPerEmail">Newsletters per email</label>
+          <input id="raPerEmail" type="number" min="1" step="1" value="5">
+        </div>
+        <div class="field">
+          <label for="raConcurrency">Concurrency</label>
+          <input id="raConcurrency" type="number" min="1" step="1" value="3">
+        </div>
+      </div>
+
+      <div class="field">
+        <label>Sub lists</label>
+        <div id="raLists" class="ra-lists"></div>
+        <p id="raListSummary" class="ra-hint"></p>
+      </div>
+
+      <div id="raWarning" class="ra-warning" role="alert" hidden></div>
+
+      <div class="panel-actions">
+        <button id="raCancelBtn" class="button button-danger" type="button" hidden>Cancel job</button>
+        <button id="raStartBtn" class="button button-primary" type="button">Start subscription job</button>
+      </div>
+      <p id="raFormMessage" class="ra-message" role="status"></p>
+    </section>
+
+    <section id="raJobPanel" class="panel ra-panel" hidden>
+      <div class="panel-heading">
+        <div><h2>Job</h2><p id="raJobMeta" class="panel-hint"></p></div>
+        <span id="raJobStatus"></span>
+      </div>
+      <div class="ra-progress" aria-hidden="true"><div id="raProgressBar" class="ra-progress-bar"></div></div>
+      <p id="raProgressText" class="ra-hint"></p>
+      <p id="raJobMessage" class="ra-message" role="status"></p>
+      <div class="ra-table-wrap"><table class="ra-table" id="raEmailTable"></table></div>
+      <h3 class="ra-subtitle">Results so far</h3>
+      <div class="ra-table-wrap ra-results"><table class="ra-table" id="raResultTable"></table></div>
+    </section>
+
+    <section class="panel ra-panel">
+      <div class="panel-heading">
+        <div><h2>Run history</h2><p class="panel-hint">The latest 100 jobs saved on the selected worker.</p></div>
+        <button id="raHistoryBtn" class="button button-quiet" type="button">Refresh</button>
+      </div>
+      <p id="raHistoryMessage" class="ra-message" role="status"></p>
+      <div id="raHistory" class="ra-history"></div>
+    </section>
+
+  </div>
 </body>
 </html>

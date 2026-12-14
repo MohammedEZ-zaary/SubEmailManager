@@ -1,5 +1,7 @@
 const { ipcRenderer } = require('electron');
 const dataUtils = require('./data-utils');
+const remoteServerSettings = require('./remoteServerSettings');
+const remoteActions = require('./remoteActions');
 
 const actionGroups = [
   { key: 'day_one_actions', label: 'Day one' },
@@ -147,6 +149,16 @@ function setStatus(message, isError) {
 }
 byId('statusMessage').addEventListener('click', () => setStatus(''));
 
+// Remote workers (Settings) and Remote Actions. Their code lives in remoteServerSettings.js and remoteActions.js;
+// the page markup is remoteAction.html. The functions below are only called later, once the app has loaded.
+remoteServerSettings.init({ setStatus, confirm: (options) => askConfirm(options) });
+remoteActions.init({
+  container: byId('remoteView'),
+  getLists: () => mainData.all_sub_lists.map((list) => ({ id: list.id, name: list.name, tag: list.tag, emails: emailsFor(list) })),
+  setStatus,
+  confirm: (options) => askConfirm(options)
+});
+
 function currentList() {
   return appData.all_sub_lists.find((list) => list.id === selectedListId) || null;
 }
@@ -277,33 +289,6 @@ function darkenHexColor(hex, amount) {
   const green = Math.max(0, ((value >> 8) & 255) - amount);
   const blue = Math.max(0, (value & 255) - amount);
   return `#${[red, green, blue].map((channel) => channel.toString(16).padStart(2, '0')).join('')}`;
-}
-
-// Remote Actions is its own page (remoteAction.html) shown inside the app. It is loaded the first time the tab
-// is opened, and it is sent the current theme colors so it matches the app in light and dark mode.
-function showRemoteActions() {
-  const frame = byId('remoteFrame');
-  if (!frame.getAttribute('src')) {
-    frame.addEventListener('load', sendRemoteTheme);
-    frame.setAttribute('src', 'remoteAction.html');
-    return;
-  }
-  sendRemoteTheme();
-}
-
-function sendRemoteTheme() {
-  const frame = byId('remoteFrame');
-  if (!frame.contentWindow) return;
-  const style = getComputedStyle(document.documentElement);
-  const read = (name) => style.getPropertyValue(name).trim();
-  frame.contentWindow.postMessage({
-    type: 'theme',
-    scheme: style.colorScheme.includes('dark') ? 'dark' : 'light',
-    text: read('--text'),
-    muted: read('--muted'),
-    accent: read('--blue'),
-    line: read('--line')
-  }, '*');
 }
 
 function applyAppearance() {
@@ -534,8 +519,8 @@ function render() {
   byId('listWorkspace').hidden = !list;
   if (activeSection === 'remote') {
     byId('pageTitle').textContent = 'Remote Actions';
-    byId('pageSubtitle').textContent = 'Under development.';
-    showRemoteActions();
+    byId('pageSubtitle').textContent = 'Run actions on your remote workers.';
+    remoteActions.show();
     return;
   }
   if (activeSection === 'workflow') {
