@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Remote Actions</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      font-family: Inter, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+      --text: #141a2e;
+      --muted: #66728f;
+      --accent: #4169e1;
+      --line: rgba(44, 60, 120, .18);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root { --text: #e9eefc; --muted: #8d97b8; --line: rgba(160, 178, 255, .2); }
+    }
+    html, body { height: 100%; margin: 0; background: transparent; }
+    body { display: flex; align-items: center; justify-content: center; color: var(--text); }
+    .box { padding: 28px 40px; text-align: center; border: 1px dashed var(--line); border-radius: 16px; }
+    h1 { margin: 0 0 6px; font-size: 20px; }
+    p { margin: 0; color: var(--muted); font-size: 14px; }
+    .tag { display: inline-block; margin-bottom: 12px; padding: 3px 10px; color: var(--accent); border: 1px solid var(--accent); border-radius: 999px; font-size: 11px; font-weight: 650; }
+  </style>
+</head>
+<body>
+  <main class="box">
+    <span class="tag">Remote Actions</span>
+    <h1>Under development</h1>
+    <p>This page is not ready yet.</p>
+  </main>
+  <script>
+    // The app sends its current theme so this page matches light and dark mode.
+    window.addEventListener('message', (event) => {
+      const data = event.data;
+      if (!data || data.type !== 'theme') return;
+      const root = document.documentElement;
+      root.style.colorScheme = data.scheme === 'dark' ? 'dark' : 'light';
+      if (data.text) root.style.setProperty('--text', data.text);
+      if (data.muted) root.style.setProperty('--muted', data.muted);
+      if (data.accent) root.style.setProperty('--accent', data.accent);
+      if (data.line) root.style.setProperty('--line', data.line);
+    });
+  </script>
+</body>
+</html>

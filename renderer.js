@@ -279,6 +279,33 @@ function darkenHexColor(hex, amount) {
   return `#${[red, green, blue].map((channel) => channel.toString(16).padStart(2, '0')).join('')}`;
 }
 
+// Remote Actions is its own page (remoteAction.html) shown inside the app. It is loaded the first time the tab
+// is opened, and it is sent the current theme colors so it matches the app in light and dark mode.
+function showRemoteActions() {
+  const frame = byId('remoteFrame');
+  if (!frame.getAttribute('src')) {
+    frame.addEventListener('load', sendRemoteTheme);
+    frame.setAttribute('src', 'remoteAction.html');
+    return;
+  }
+  sendRemoteTheme();
+}
+
+function sendRemoteTheme() {
+  const frame = byId('remoteFrame');
+  if (!frame.contentWindow) return;
+  const style = getComputedStyle(document.documentElement);
+  const read = (name) => style.getPropertyValue(name).trim();
+  frame.contentWindow.postMessage({
+    type: 'theme',
+    scheme: style.colorScheme.includes('dark') ? 'dark' : 'light',
+    text: read('--text'),
+    muted: read('--muted'),
+    accent: read('--blue'),
+    line: read('--line')
+  }, '*');
+}
+
 function applyAppearance() {
   mainData.appearance = normalizeAppearance(mainData.appearance);
   const root = document.documentElement;
@@ -500,10 +527,17 @@ function render() {
   byId('insightsView').hidden = activeSection !== 'insights';
   byId('settingsView').hidden = activeSection !== 'settings';
   byId('workflowView').hidden = activeSection !== 'workflow';
+  byId('remoteView').hidden = activeSection !== 'remote';
 
   const list = currentList();
   byId('welcomePanel').hidden = appData.all_sub_lists.length > 0;
   byId('listWorkspace').hidden = !list;
+  if (activeSection === 'remote') {
+    byId('pageTitle').textContent = 'Remote Actions';
+    byId('pageSubtitle').textContent = 'Under development.';
+    showRemoteActions();
+    return;
+  }
   if (activeSection === 'workflow') {
     byId('pageTitle').textContent = 'WorkFlow';
     byId('pageSubtitle').textContent = 'Plan which sub lists to work on, move them through the day and log what you did.';
@@ -643,7 +677,7 @@ function renderListExportBar() {
   const picked = pickedExportLists();
   const total = picked.reduce((sum, list) => sum + emailsFor(list).length, 0);
   byId('pickListsBtn').setAttribute('aria-pressed', String(listPickMode));
-  byId('pickListsBtn').textContent = listPickMode ? '☑ Done selecting lists' : '☐ Select lists for export';
+  byId('pickListsLabel').textContent = listPickMode ? 'Done' : 'Select';
   byId('listExportBar').hidden = picked.length === 0;
   byId('listExportCount').textContent = `${picked.length} list${picked.length === 1 ? '' : 's'} selected for export (${total} record${total === 1 ? '' : 's'})`;
 }
@@ -652,6 +686,7 @@ function renderListNav() {
   const nav = byId('listNav');
   nav.replaceChildren();
   renderListExportBar();
+  byId('listsCount').textContent = String(appData.all_sub_lists.length);
   const searchTerm = byId('listSearch').value.trim().toLowerCase();
   const groups = new Map();
   appData.all_sub_lists.forEach((list) => {
@@ -689,7 +724,7 @@ function renderListNav() {
     count.textContent = String(lists.length);
     const caret = document.createElement('span');
     caret.className = 'list-nav-caret';
-    caret.textContent = expanded ? '−' : '+';
+    caret.textContent = '›';
     heading.append(tagName, count, caret);
     heading.addEventListener('click', () => {
       if (expandedListTags.has(label)) expandedListTags.delete(label);
@@ -1741,6 +1776,17 @@ byId('listForm').addEventListener('input', (event) => {
   }
 });
 byId('listSearch').addEventListener('input', renderListNav);
+byId('listSearch').addEventListener('input', () => {
+  byId('clearSearchBtn').hidden = byId('listSearch').value === '';
+});
+byId('clearSearchBtn').addEventListener('click', () => {
+  byId('listSearch').value = '';
+  byId('listSearch').dispatchEvent(new Event('input'));
+  byId('listSearch').focus();
+});
+try {
+  byId('appVersionLabel').textContent = `v${require('./package.json').version}`;
+} catch (error) { /* the version label stays empty */ }
 byId('listForm').addEventListener('submit', (event) => {
   event.preventDefault();
   const list = currentList();
