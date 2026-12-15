@@ -38,7 +38,8 @@
 .ra-action-card { display: grid; gap: 4px; padding: 14px; color: var(--text); text-align: left; background: var(--surface-soft); border: 1px solid var(--line); border-radius: 14px; font: inherit; cursor: pointer; }
 .ra-action-card span { color: var(--muted); font-size: 12px; line-height: 1.45; }
 .ra-action-card.is-selected { background: var(--active-bg); border-color: color-mix(in srgb, var(--blue) 40%, transparent); box-shadow: inset 3px 0 0 var(--blue); }
-.ra-form-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-bottom: 14px; }
+.ra-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; margin-bottom: 14px; }
+.ra-optional { color: var(--muted); font-weight: 500; }
 .ra-hint { margin: 6px 0 0; color: var(--muted); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
 .ra-link { padding: 0; color: var(--blue); background: none; border: 0; font: inherit; font-weight: 650; cursor: pointer; }
 .ra-link:hover { text-decoration: underline; }
