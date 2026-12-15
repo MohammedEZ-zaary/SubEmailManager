@@ -41,6 +41,11 @@
           <label for="raConcurrency">Concurrency</label>
           <input id="raConcurrency" type="number" min="1" step="1" value="3">
         </div>
+        <div class="field">
+          <label for="raGroupSize">Emails per newsletter group <span class="ra-optional">(optional)</span></label>
+          <input id="raGroupSize" type="number" min="1" step="1" placeholder="All emails">
+          <p class="ra-hint">Each group of this many emails gets the next set of newsletters. Leave empty to give every email the same set.</p>
+        </div>
       </div>
 
       <div class="field">

@@ -63,7 +63,7 @@ function loadPage() {
 
 function bind() {
   const ids = {
-    worker: 'raWorker', workerHint: 'raWorkerHint', perEmail: 'raPerEmail', concurrency: 'raConcurrency',
+    worker: 'raWorker', workerHint: 'raWorkerHint', perEmail: 'raPerEmail', concurrency: 'raConcurrency', groupSize: 'raGroupSize',
     lists: 'raLists', listSummary: 'raListSummary', warning: 'raWarning', startBtn: 'raStartBtn',
     cancelBtn: 'raCancelBtn', formMessage: 'raFormMessage', jobPanel: 'raJobPanel', jobMeta: 'raJobMeta',
     jobStatus: 'raJobStatus', progressBar: 'raProgressBar', progressText: 'raProgressText',
@@ -84,6 +84,7 @@ function bind() {
     else selectedListIds.delete(box.value);
     renderWarning();
   });
+  ui.groupSize.addEventListener('input', renderWarning);
   ui.startBtn.addEventListener('click', startJob);
   ui.cancelBtn.addEventListener('click', cancelJob);
   ui.historyBtn.addEventListener('click', loadHistory);
@@ -192,6 +193,11 @@ function renderWarning() {
   ui.listSummary.textContent = lists.length === 0
     ? 'Tick the sub lists to send.'
     : `${lists.length} sub list${lists.length === 1 ? '' : 's'} selected, ${emails.length} unique email${emails.length === 1 ? '' : 's'}.`;
+  const groupSize = Number(ui.groupSize.value);
+  if (lists.length > 0 && Number.isSafeInteger(groupSize) && groupSize >= 1 && emails.length > 0) {
+    const groups = Math.ceil(emails.length / groupSize);
+    ui.listSummary.textContent += ` ${groups} newsletter group${groups === 1 ? '' : 's'} of up to ${groupSize} email${groupSize === 1 ? '' : 's'}.`;
+  }
 
   const workertag = ui.worker.value;
   const wrong = workertag ? tagMismatches(lists, workertag) : [];
@@ -216,6 +222,12 @@ function readPositiveInteger(input, label) {
   return value;
 }
 
+// Optional field: empty means "not set" (the request then leaves it out).
+function readOptionalPositiveInteger(input, label) {
+  if (input.value.trim() === '') return null;
+  return readPositiveInteger(input, label);
+}
+
 async function startJob() {
   if (startBusy || isLive()) return;
   setMessage(ui.formMessage, '');
@@ -228,6 +240,7 @@ async function startJob() {
     if (emails.length === 0) throw new Error('The selected sub lists have no email addresses.');
     const newslettersPerEmail = readPositiveInteger(ui.perEmail, 'Newsletters per email');
     const concurrency = readPositiveInteger(ui.concurrency, 'Concurrency');
+    const emailsPerNewsletterGroup = readOptionalPositiveInteger(ui.groupSize, 'Emails per newsletter group');
 
     const wrong = tagMismatches(lists, workertag);
     if (wrong.length > 0) {
@@ -247,6 +260,7 @@ async function startJob() {
       workertag,
       emails: emails.map((email) => ({ email })),
       newslettersPerEmail,
+      emailsPerNewsletterGroup,
       concurrency
     });
     if (reply.ok && reply.data && reply.data.jobId) {

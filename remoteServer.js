@@ -189,7 +189,7 @@ async function serverFor(workertag) {
 
 function positiveInteger(value, label) {
   const number = Number(value);
-  if (!Number.isInteger(number) || number < 1) throw new Error(`${label} must be a whole number of 1 or more.`);
+  if (!Number.isSafeInteger(number) || number < 1) throw new Error(`${label} must be a whole number of 1 or more.`);
   return number;
 }
 
@@ -223,7 +223,7 @@ function register(ipcMain, dataDir) {
     };
   }));
 
-  ipcMain.handle('remote:start-newsletters', safe(async ({ workertag, emails, newslettersPerEmail, concurrency }) => {
+  ipcMain.handle('remote:start-newsletters', safe(async ({ workertag, emails, newslettersPerEmail, emailsPerNewsletterGroup, concurrency }) => {
     const server = await serverFor(workertag);
     const list = (Array.isArray(emails) ? emails : [])
       .map((item) => String(item && typeof item === 'object' ? item.email : item || '').trim())
@@ -236,6 +236,10 @@ function register(ipcMain, dataDir) {
       newslettersPerEmail: positiveInteger(newslettersPerEmail, 'Newsletters per email'),
       concurrency: positiveInteger(concurrency, 'Concurrency')
     };
+    // Optional: each group of this many emails uses the next set of newsletters. Left out when empty.
+    if (emailsPerNewsletterGroup !== undefined && emailsPerNewsletterGroup !== null && emailsPerNewsletterGroup !== '') {
+      body.emailsPerNewsletterGroup = positiveInteger(emailsPerNewsletterGroup, 'Emails per newsletter group');
+    }
     return toResult(await authed(server, 'POST', '/sub-newsletters', body), 'The server did not start the job');
   }));
 
