@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, dialog, ipcMain, clipboard } = require('electron');
+const { app, BrowserWindow, Menu, Notification, dialog, ipcMain, clipboard } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const ExcelJS = require('exceljs');
@@ -23,6 +23,8 @@ const badDataPath = path.join(dataDir, 'badRecords.json');
 
 // Remote workers: their config file (remoteServerConfigData.json) and requests to the Remote Runner API.
 require('./remoteServer').register(ipcMain, dataDir);
+// Custom actions and the log of finished actions (remoteActionsData.json).
+require('./remoteActionsStore').register(ipcMain, dataDir);
 
 function createWindow() {
   // The built .exe already carries its icon (build/icon.ico); this sets it for `npm start` too.
@@ -58,6 +60,25 @@ function validateDataFile(data) {
     throw new Error('The JSON file must contain an actions object and an all_sub_lists array.');
   }
 }
+
+// Desktop notification, shown by Windows even when the app is in the background. Clicking it brings the
+// window back, and the taskbar button flashes until the window is focused.
+ipcMain.handle('app:notify', (_event, options) => {
+  if (!Notification.isSupported()) return { shown: false };
+  const title = String((options && options.title) || 'Email Sub Manager').slice(0, 100);
+  const body = String((options && options.body) || '').slice(0, 300);
+  const iconPath = path.join(__dirname, 'build', 'icon.png');
+  const notification = new Notification({ title, body, ...(fs.existsSync(iconPath) ? { icon: iconPath } : {}) });
+  notification.on('click', () => {
+    if (!mainWindow) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  });
+  notification.show();
+  if (mainWindow && !mainWindow.isFocused()) mainWindow.flashFrame(true);
+  return { shown: true };
+});
 
 ipcMain.handle('clipboard:write', (_event, text) => {
   if (typeof text !== 'string') throw new Error('Clipboard content must be text.');
@@ -236,6 +257,8 @@ ipcMain.handle('data:open', async () => {
 
 // This method will be called when Electron has finished initialization
 app.whenReady().then(() => {
+  // Windows needs an app id to show notifications for this app.
+  if (process.platform === 'win32') app.setAppUserModelId('com.emailsubmanager.app');
   // Remove the default menu bar (File, Edit, View, ...).
   Menu.setApplicationMenu(null);
   createWindow();

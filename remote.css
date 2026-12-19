@@ -6,10 +6,10 @@
   background: color-mix(in srgb, var(--muted) 14%, transparent);
   border-radius: 999px; font-size: 11px; font-weight: 650; white-space: nowrap; text-transform: capitalize;
 }
-.rs-pill-ok, .ra-pill-completed, .ra-pill-success { color: var(--ok); background: color-mix(in srgb, var(--ok) 15%, transparent); }
-.rs-pill-error, .ra-pill-failed { color: var(--danger); background: color-mix(in srgb, var(--danger) 15%, transparent); }
-.rs-pill-testing, .ra-pill-running, .ra-pill-in_progress { color: var(--blue); background: color-mix(in srgb, var(--blue) 15%, transparent); }
-.rs-pill-warn, .ra-pill-cancelling, .ra-pill-cancelled, .ra-pill-interrupted { color: #b7791f; background: color-mix(in srgb, #f59e0b 18%, transparent); }
+.rs-pill-ok, .ra-pill-completed, .ra-pill-success, .ra-pill-finished { color: var(--ok); background: color-mix(in srgb, var(--ok) 15%, transparent); }
+.rs-pill-error, .ra-pill-failed, .ra-pill-prompt_timeout { color: var(--danger); background: color-mix(in srgb, var(--danger) 15%, transparent); }
+.rs-pill-testing, .ra-pill-running, .ra-pill-in_progress, .ra-pill-waiting_for_prompts, .ra-pill-waiting_for_chrome_close { color: var(--blue); background: color-mix(in srgb, var(--blue) 15%, transparent); }
+.rs-pill-warn, .ra-pill-cancelling, .ra-pill-cancelled, .ra-pill-interrupted, .ra-pill-paused { color: #b7791f; background: color-mix(in srgb, #f59e0b 18%, transparent); }
 
 /* ---------- Settings > Remote Server Settings ---------- */
 .rs-list { display: grid; gap: 12px; }
@@ -35,9 +35,26 @@
 .ra-page { display: grid; gap: 16px; padding-bottom: 24px; }
 .ra-panel { margin: 0; }
 .ra-actions { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
-.ra-action-card { display: grid; gap: 4px; padding: 14px; color: var(--text); text-align: left; background: var(--surface-soft); border: 1px solid var(--line); border-radius: 14px; font: inherit; cursor: pointer; }
-.ra-action-card span { color: var(--muted); font-size: 12px; line-height: 1.45; }
+.ra-action-card { position: relative; background: var(--surface-soft); border: 1px solid var(--line); border-radius: 14px; }
+.ra-action-pick { display: grid; gap: 4px; width: 100%; padding: 14px 38px 14px 14px; color: var(--text); text-align: left; background: none; border: 0; border-radius: 14px; font: inherit; cursor: pointer; }
+.ra-action-pick span { color: var(--muted); font-size: 12px; line-height: 1.45; }
 .ra-action-card.is-selected { background: var(--active-bg); border-color: color-mix(in srgb, var(--blue) 40%, transparent); box-shadow: inset 3px 0 0 var(--blue); }
+.ra-action-remove { position: absolute; top: 8px; right: 8px; width: 24px; height: 24px; padding: 0; color: var(--muted); background: transparent; border: 0; border-radius: 7px; font-size: 17px; line-height: 1; cursor: pointer; }
+.ra-action-remove:hover { color: var(--danger); background: var(--surface-hover); }
+.ra-head-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.ra-notify { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; font-weight: 600; cursor: pointer; }
+.ra-notify input { width: 15px; height: 15px; margin: 0; accent-color: var(--blue); }
+.ra-add-form { margin-top: 14px; padding: 14px; background: var(--surface-soft); border: 1px solid var(--line); border-radius: 14px; }
+.ra-console { max-height: 260px; margin: 12px 0 0; padding: 12px; overflow: auto; color: var(--text); background: var(--input-bg); border: 1px solid var(--line); border-radius: 12px; font: 12px/1.5 Consolas, "Courier New", monospace; white-space: pre-wrap; overflow-wrap: anywhere; scrollbar-width: thin; }
+.ra-details { margin-top: 10px; color: var(--muted); font-size: 12px; }
+.ra-details summary { cursor: pointer; }
+.ra-check-sections { display: grid; gap: 14px; margin-top: 12px; }
+.ra-check-section { padding: 12px; background: var(--surface-soft); border: 1px solid var(--line); border-radius: 12px; }
+.ra-check-head { display: flex; align-items: center; gap: 10px; }
+.ra-check-head .button { margin-left: auto; }
+.ra-raw { max-height: 220px; margin: 10px 0 0; padding: 10px; overflow: auto; background: var(--input-bg); border: 1px solid var(--line); border-radius: 10px; font: 12px/1.5 Consolas, "Courier New", monospace; white-space: pre; user-select: text; scrollbar-width: thin; }
+.ra-log-buttons { text-align: right; white-space: nowrap; }
+.ra-log-buttons .button { margin-left: 6px; }
 .ra-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; margin-bottom: 14px; }
 .ra-optional { color: var(--muted); font-weight: 500; }
 .ra-hint { margin: 6px 0 0; color: var(--muted); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }

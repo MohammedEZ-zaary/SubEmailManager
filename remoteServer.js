@@ -10,6 +10,7 @@ const crypto = require('crypto');
 
 const CONFIG_FILE = 'remoteServerConfigData.json';
 const REQUEST_TIMEOUT_MS = 15000;
+const LONG_TIMEOUT_MS = 60000; // starting a setup job waits for the worker's interactive prompts
 
 let configPath = '';
 let saveQueue = Promise.resolve();
@@ -96,9 +97,9 @@ async function saveConfig(rawServers) {
 
 // ---------- HTTP ----------
 
-function networkError(error, server) {
+function networkError(error, server, timeoutMs) {
   if (error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
-    return new RemoteError(`No answer from ${server.url} after ${REQUEST_TIMEOUT_MS / 1000} seconds.`);
+    return new RemoteError(`No answer from ${server.url} after ${timeoutMs / 1000} seconds.`);
   }
   // Newer Node versions wrap the real code in an AggregateError (one error per address tried).
   const cause = error && error.cause;
@@ -109,7 +110,8 @@ function networkError(error, server) {
   return new RemoteError(`Cannot reach ${server.url}${code ? ` (${code})` : ''}.`);
 }
 
-async function http(server, method, route, { body, token } = {}) {
+async function http(server, method, route, { body, token, timeout } = {}) {
+  const timeoutMs = timeout || REQUEST_TIMEOUT_MS;
   const headers = { Accept: 'application/json' };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (token) headers.Authorization = `Bearer ${token}`;
@@ -119,10 +121,10 @@ async function http(server, method, route, { body, token } = {}) {
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+      signal: AbortSignal.timeout(timeoutMs)
     });
   } catch (error) {
-    throw networkError(error, server);
+    throw networkError(error, server, timeoutMs);
   }
   const text = await response.text();
   let data = null;
@@ -153,10 +155,10 @@ async function authenticate(server, force) {
 }
 
 // Calls an endpoint with the bearer token; if the token was refused, logs in again once and retries.
-async function authed(server, method, route, body) {
-  let result = await http(server, method, route, { body, token: await authenticate(server, false) });
+async function authed(server, method, route, body, timeout) {
+  let result = await http(server, method, route, { body, timeout, token: await authenticate(server, false) });
   if (result.status === 401) {
-    result = await http(server, method, route, { body, token: await authenticate(server, true) });
+    result = await http(server, method, route, { body, timeout, token: await authenticate(server, true) });
   }
   return result;
 }
@@ -261,6 +263,53 @@ function register(ipcMain, dataDir) {
   ipcMain.handle('remote:history-job', safe(async ({ workertag, jobId }) => {
     const server = await serverFor(workertag);
     return toResult(await authed(server, 'GET', jobRoute('/newsletter-results', jobId)), 'Could not read the saved job');
+  }));
+
+  // ----- setup actions (the worker's SETUP_N8 runner), mail file and result files -----
+
+  // Replaces the _MAILS file on the worker. The text is the sub lists' raw text format.
+  ipcMain.handle('remote:write-mails', safe(async ({ workertag, text }) => {
+    const server = await serverFor(workertag);
+    if (typeof text !== 'string' || !text.trim()) throw new Error('There is no email text to send.');
+    const result = await authed(server, 'POST', '/files-Writer', { lookingFor: 'mails', data: { data: text } }, LONG_TIMEOUT_MS);
+    const reply = toResult(result, 'The worker did not save the mail file');
+    if (reply.ok && reply.data && reply.data.status && reply.data.status !== 'ok') {
+      return { ok: false, status: result.status, data: reply.data, error: 'The worker did not save the mail file.' };
+    }
+    return reply;
+  }));
+
+  // Reads BadProxy.txt, NotOk.txt or OK.txt from the worker.
+  ipcMain.handle('remote:read-result', safe(async ({ workertag, lookingFor }) => {
+    const server = await serverFor(workertag);
+    if (!['BadProxy', 'NotOK', 'OK'].includes(lookingFor)) throw new Error('Choose BadProxy, NotOK or OK.');
+    return toResult(await authed(server, 'POST', '/files-Reader', { lookingFor }, LONG_TIMEOUT_MS), `Could not read ${lookingFor}`);
+  }));
+
+  ipcMain.handle('remote:setup-run', safe(async ({ workertag, action, actionName, requireNameMatch, loops }) => {
+    const server = await serverFor(workertag);
+    const body = {
+      action: positiveInteger(action, 'Action number'),
+      loops: positiveInteger(loops, 'Loop times'),
+      closeStdinAfterLoops: true
+    };
+    const name = String(actionName || '').trim();
+    if (name) {
+      body.actionName = name;
+      body.requireNameMatch = requireNameMatch !== false;
+    }
+    return toResult(await authed(server, 'POST', '/api/run-setup', body, LONG_TIMEOUT_MS), 'The worker did not start the action');
+  }));
+
+  ipcMain.handle('remote:setup-status', safe(async ({ workertag, jobId, tail }) => {
+    const server = await serverFor(workertag);
+    const lines = Math.min(1000, Math.max(1, Math.floor(Number(tail)) || 100));
+    return toResult(await authed(server, 'GET', `${jobRoute('/api/run-setup', jobId)}?tail=${lines}`), 'Could not read the action status');
+  }));
+
+  ipcMain.handle('remote:setup-cancel', safe(async ({ workertag, jobId }) => {
+    const server = await serverFor(workertag);
+    return toResult(await authed(server, 'POST', `${jobRoute('/api/run-setup', jobId)}/cancel`), 'Could not cancel the action');
   }));
 }
 

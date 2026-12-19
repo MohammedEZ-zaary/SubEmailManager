@@ -7,24 +7,46 @@
   <link rel="stylesheet" href="remote.css">
 </head>
 <body>
-  <!-- The app loads this page into the Remote Actions tab. Its behavior is in remoteActions.js. -->
+  <!-- The app loads this page into the Remote Actions tab. Its behavior is in remoteActions.js
+       (page), remoteSetupAction.js (custom actions), remoteActionLog.js (log) and globalCheck.js. -->
   <div id="remoteActionsPage" class="ra-page">
 
     <section class="panel ra-panel">
       <div class="panel-heading">
-        <div><h2>Available actions</h2><p class="panel-hint">Pick an action to run on a remote worker.</p></div>
+        <div><h2>Available actions</h2><p class="panel-hint">Pick an action to run on a remote worker, or add your own.</p></div>
+        <div class="ra-head-tools">
+          <label class="ra-notify" title="Show a desktop notification when an action finishes, even if the app is in the background">
+            <input id="raNotifyToggle" type="checkbox" checked> Notify when finished
+          </label>
+          <button id="raNotifyTestBtn" class="button button-quiet" type="button">Test</button>
+          <button id="raAddActionBtn" class="button button-primary button-quiet" type="button">＋ Add action</button>
+        </div>
       </div>
-      <div class="ra-actions" role="tablist" aria-label="Available actions">
-        <button id="raActionNewsletters" class="ra-action-card is-selected" type="button" role="tab" aria-selected="true">
-          <strong>Newsletter subscription</strong>
-          <span>Subscribe the emails of your sub lists to newsletters on a worker.</span>
-        </button>
+      <div id="raActionCards" class="ra-actions" role="tablist" aria-label="Available actions"></div>
+
+      <div id="raAddActionForm" class="ra-add-form" hidden>
+        <div class="ra-form-grid">
+          <div class="field">
+            <label for="raNewActionNumber">Action number</label>
+            <input id="raNewActionNumber" type="number" min="1" step="1" placeholder="e.g. 100">
+          </div>
+          <div class="field">
+            <label for="raNewActionName">Action name</label>
+            <input id="raNewActionName" type="text" maxlength="120" placeholder="e.g. google art and culture">
+          </div>
+        </div>
+        <p class="ra-hint">Use the number and the name exactly as they appear in the worker's menu. The worker checks that they match.</p>
+        <div class="panel-actions">
+          <button id="raAddActionCancel" class="button button-quiet" type="button">Cancel</button>
+          <button id="raAddActionSave" class="button button-primary" type="button">Add action</button>
+        </div>
+        <p id="raAddActionMessage" class="ra-message" role="status"></p>
       </div>
     </section>
 
     <section class="panel ra-panel" aria-labelledby="raFormTitle">
       <div class="panel-heading">
-        <div><h2 id="raFormTitle">Newsletter subscription</h2><p class="panel-hint">Choose the worker, the sub lists and how many newsletters each email subscribes to.</p></div>
+        <div><h2 id="raFormTitle">Newsletter subscription</h2><p id="raFormHint" class="panel-hint"></p></div>
       </div>
 
       <div class="ra-form-grid">
@@ -33,18 +55,33 @@
           <select id="raWorker"></select>
           <p id="raWorkerHint" class="ra-hint"></p>
         </div>
-        <div class="field">
+
+        <div class="field" data-for="newsletters">
           <label for="raPerEmail">Newsletters per email</label>
           <input id="raPerEmail" type="number" min="1" step="1" value="5">
         </div>
-        <div class="field">
+        <div class="field" data-for="newsletters">
           <label for="raConcurrency">Concurrency</label>
           <input id="raConcurrency" type="number" min="1" step="1" value="3">
         </div>
-        <div class="field">
+        <div class="field" data-for="newsletters">
           <label for="raGroupSize">Emails per newsletter group <span class="ra-optional">(optional)</span></label>
           <input id="raGroupSize" type="number" min="1" step="1" placeholder="All emails">
           <p class="ra-hint">Each group of this many emails gets the next set of newsletters. Leave empty to give every email the same set.</p>
+        </div>
+
+        <div class="field" data-for="setup" hidden>
+          <label for="raSetupNumber">Action number</label>
+          <input id="raSetupNumber" type="number" min="1" step="1">
+          <p id="raSetupNumberHint" class="ra-hint"></p>
+        </div>
+        <div class="field" data-for="setup" hidden>
+          <label for="raSetupName">Action name</label>
+          <input id="raSetupName" type="text" readonly>
+        </div>
+        <div class="field" data-for="setup" hidden>
+          <label for="raSetupLoops">Loop times</label>
+          <input id="raSetupLoops" type="number" min="1" step="1" value="1">
         </div>
       </div>
 
@@ -57,16 +94,19 @@
       <div id="raWarning" class="ra-warning" role="alert" hidden></div>
 
       <div class="panel-actions">
-        <button id="raCancelBtn" class="button button-danger" type="button" hidden>Cancel job</button>
         <button id="raStartBtn" class="button button-primary" type="button">Start subscription job</button>
       </div>
       <p id="raFormMessage" class="ra-message" role="status"></p>
     </section>
 
+    <!-- Newsletter subscription job -->
     <section id="raJobPanel" class="panel ra-panel" hidden>
       <div class="panel-heading">
-        <div><h2>Job</h2><p id="raJobMeta" class="panel-hint"></p></div>
-        <span id="raJobStatus"></span>
+        <div><h2>Newsletter job</h2><p id="raJobMeta" class="panel-hint"></p></div>
+        <div class="ra-head-tools">
+          <span id="raJobStatus"></span>
+          <button id="raCancelBtn" class="button button-danger" type="button" hidden>Cancel job</button>
+        </div>
       </div>
       <div class="ra-progress" aria-hidden="true"><div id="raProgressBar" class="ra-progress-bar"></div></div>
       <p id="raProgressText" class="ra-hint"></p>
@@ -76,9 +116,40 @@
       <div class="ra-table-wrap ra-results"><table class="ra-table" id="raResultTable"></table></div>
     </section>
 
+    <!-- Custom action job -->
+    <section id="raSetupJobPanel" class="panel ra-panel" hidden>
+      <div class="panel-heading">
+        <div><h2 id="raSetupJobTitle">Action</h2><p id="raSetupJobMeta" class="panel-hint"></p></div>
+        <div class="ra-head-tools">
+          <span id="raSetupJobStatus"></span>
+          <button id="raSetupCancelBtn" class="button button-danger" type="button" hidden>Cancel action</button>
+          <button id="raSetupCheckBtn" class="button button-quiet" type="button" hidden>Run global check</button>
+        </div>
+      </div>
+      <p id="raSetupJobMessage" class="ra-message" role="status"></p>
+      <pre id="raSetupLog" class="ra-console"></pre>
+      <details class="ra-details"><summary>Raw status from the worker</summary><pre id="raSetupRaw" class="ra-console"></pre></details>
+    </section>
+
+    <!-- Global check result -->
+    <section id="raCheckPanel" class="panel ra-panel" hidden>
+      <div class="panel-heading">
+        <div><h2>Global check</h2><p id="raCheckMeta" class="panel-hint"></p></div>
+      </div>
+      <p id="raCheckSummary" class="ra-hint"></p>
+      <div id="raCheckSections" class="ra-check-sections"></div>
+    </section>
+
     <section class="panel ra-panel">
       <div class="panel-heading">
-        <div><h2>Run history</h2><p class="panel-hint">The latest 100 jobs saved on the selected worker.</p></div>
+        <div><h2>Action log</h2><p class="panel-hint">Every action that finishes is saved here. Open one to see its result again.</p></div>
+      </div>
+      <div id="raLog" class="ra-history"></div>
+    </section>
+
+    <section class="panel ra-panel">
+      <div class="panel-heading">
+        <div><h2>Newsletter history on the worker</h2><p class="panel-hint">The latest 100 newsletter jobs saved on the selected worker.</p></div>
         <button id="raHistoryBtn" class="button button-quiet" type="button">Refresh</button>
       </div>
       <p id="raHistoryMessage" class="ra-message" role="status"></p>
