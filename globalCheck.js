@@ -31,11 +31,16 @@ function cloneRecord(record) {
 
 // files: { badProxy: { text } | { error }, notOk: ..., ok: ... }
 // lists: [{ emails: [record, ...] }, ...]  (the sub lists that were selected)
-function buildCheck(files, lists) {
+// onlyEmails (optional): when the run did not send every email of the lists (a live check, or a queue step after
+//   some emails were removed), only these emails are compared.
+function buildCheck(files, lists, onlyEmails) {
+  const only = Array.isArray(onlyEmails)
+    ? new Set(onlyEmails.map((email) => String(email || '').trim().toLowerCase()))
+    : null;
   const records = new Map();
   lists.forEach((list) => list.emails.forEach((record) => {
     const key = String(record.email || '').trim().toLowerCase();
-    if (key && !records.has(key)) records.set(key, record);
+    if (key && !records.has(key) && (!only || only.has(key))) records.set(key, record);
   }));
 
   const result = {};
@@ -64,4 +69,21 @@ function summarize(check) {
   return CHECK_FILES.map(({ key, label }) => `${label} ${check && check[key] ? check[key].count : 0}`).join(' · ');
 }
 
-module.exports = { CHECK_FILES, fileTextFromReply, buildCheck, rawText, summarize };
+// Counts used to decide what a finished action needs. unreadable = the files that could not be read or compared.
+function issues(check) {
+  const out = { badProxy: 0, notOk: 0, ok: 0, unreadable: [] };
+  CHECK_FILES.forEach(({ key, label }) => {
+    const section = check && check[key];
+    if (!section || section.error) out.unreadable.push(label);
+    else out[key] = section.count;
+  });
+  return out;
+}
+
+// The emails (lower case) of the records found in one check section.
+function emailsOf(section) {
+  if (!section || !Array.isArray(section.records)) return [];
+  return section.records.map((record) => String(record.email || '').trim().toLowerCase()).filter(Boolean);
+}
+
+module.exports = { CHECK_FILES, fileTextFromReply, buildCheck, rawText, summarize, issues, emailsOf };

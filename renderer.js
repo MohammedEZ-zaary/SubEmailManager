@@ -2,6 +2,7 @@ const { ipcRenderer } = require('electron');
 const dataUtils = require('./data-utils');
 const remoteServerSettings = require('./remoteServerSettings');
 const remoteActions = require('./remoteActions');
+const notifications = require('./notifications');
 
 const actionGroups = [
   { key: 'day_one_actions', label: 'Day one' },
@@ -144,6 +145,8 @@ function setStatus(message, isError) {
   const status = byId('statusMessage');
   status.textContent = message;
   status.classList.toggle('error', Boolean(isError));
+  // Every message is also kept in the notification center (the bell), so it can be read again later.
+  if (message) notifications.add({ level: isError ? 'error' : 'info', message });
   clearTimeout(statusTimer);
   if (message) statusTimer = setTimeout(() => { status.textContent = ''; }, isError ? 9000 : 4500);
 }
@@ -157,6 +160,15 @@ remoteActions.init({
   getLists: () => mainData.all_sub_lists.map((list) => ({ id: list.id, name: list.name, tag: list.tag, emails: emailsFor(list) })),
   setStatus,
   confirm: (options) => askConfirm(options)
+});
+// The bell in the top bar. "Open" on a notification takes the user to the section it belongs to.
+notifications.init({
+  button: byId('notifBtn'),
+  badge: byId('notifBadge'),
+  onOpenLink: (link) => {
+    const nav = document.querySelector(`[data-app-section="${link}"]`);
+    if (nav) nav.click();
+  }
 });
 
 function currentList() {

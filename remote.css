@@ -32,6 +32,9 @@
 #remoteServerMessage.is-error { color: var(--danger); }
 
 /* ---------- Remote Actions page ---------- */
+/* The page shows only the panels of the selected kind of action (set in remoteActions.js: data-kind). */
+.ra-page[data-kind="setup"] [data-only="newsletters"],
+.ra-page[data-kind="newsletters"] [data-only="setup"] { display: none !important; }
 .ra-page { display: grid; gap: 16px; padding-bottom: 24px; }
 .ra-panel { margin: 0; }
 .ra-actions { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
@@ -51,7 +54,7 @@
 .ra-check-sections { display: grid; gap: 14px; margin-top: 12px; }
 .ra-check-section { padding: 12px; background: var(--surface-soft); border: 1px solid var(--line); border-radius: 12px; }
 .ra-check-head { display: flex; align-items: center; gap: 10px; }
-.ra-check-head .button { margin-left: auto; }
+.ra-check-head .button:first-of-type { margin-left: auto; }
 .ra-raw { max-height: 220px; margin: 10px 0 0; padding: 10px; overflow: auto; background: var(--input-bg); border: 1px solid var(--line); border-radius: 10px; font: 12px/1.5 Consolas, "Courier New", monospace; white-space: pre; user-select: text; scrollbar-width: thin; }
 .ra-log-buttons { text-align: right; white-space: nowrap; }
 .ra-log-buttons .button { margin-left: 6px; }
@@ -88,6 +91,23 @@
 .ra-table td { padding: 8px 12px; border-top: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
 .ra-empty-cell { color: var(--muted); text-align: center; }
 
+/* running tag on an action card */
+.ra-card-live { justify-self: start; margin-top: 2px; }
+
+/* job status line and details */
+.ra-refresh { margin: 8px 0 0; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.ra-detail-grid { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 16px; margin: 10px 0 0; font-size: 12px; }
+.ra-detail-grid:empty { display: none; }
+.ra-detail-grid dt { color: var(--muted); }
+.ra-detail-grid dd { margin: 0; overflow-wrap: anywhere; }
+
+/* action queue */
+.ra-queue-add { display: grid; grid-template-columns: minmax(0, 2fr) minmax(90px, 1fr) auto; gap: 12px; align-items: end; margin-bottom: 12px; }
+.ra-queue-btn { min-width: 30px; margin-left: 4px; padding: 3px 8px; }
+.ra-decision { border-color: color-mix(in srgb, #f59e0b 50%, transparent); box-shadow: inset 4px 0 0 #e0a030; }
+.ra-decision-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+
 @media (max-width: 900px) {
+  .ra-queue-add { grid-template-columns: 1fr; }
   .ra-form-grid, .rs-grid { grid-template-columns: 1fr; }
 }

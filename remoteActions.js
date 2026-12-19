@@ -11,6 +11,7 @@ const { fileURLToPath } = require('url');
 const { ipcRenderer } = require('electron');
 const remoteSetupAction = require('./remoteSetupAction');
 const actionLog = require('./remoteActionLog');
+const remoteQueue = require('./remoteQueue');
 
 const POLL_MS = 5000;
 const MAX_RESULT_ROWS = 300;
@@ -162,8 +163,37 @@ function renderActionCards() {
       remove.addEventListener('click', () => removeAction(card.id));
       box.append(remove);
     }
+    box.dataset.actionId = card.id;
     ui.actionCards.append(box);
   });
+  markRunningCards();
+  remoteQueue.refresh();
+}
+
+// A small "running" tag on the card whose action is running now (the job panels only show the selected action).
+function markRunningCards() {
+  if (!ui.actionCards) return;
+  const runningNumber = remoteSetupAction.runningActionNumber();
+  ui.actionCards.querySelectorAll('.ra-action-card').forEach((box) => {
+    const id = box.dataset.actionId;
+    const definition = actions.find((action) => action.id === id);
+    const live = id === BUILTIN_ID
+      ? isLive()
+      : Boolean(definition && runningNumber !== null && Number(definition.number) === runningNumber);
+    const badge = box.querySelector('.ra-card-live');
+    if (live && !badge) {
+      const pick = box.querySelector('.ra-action-pick');
+      if (pick) pick.append(el('span', 'ra-pill ra-pill-running ra-card-live', 'running'));
+    } else if (!live && badge) {
+      badge.remove();
+    }
+  });
+}
+
+// The page shows only the panels of the kind of action that is selected (data-only="newsletters" | "setup").
+function setPageKind(kind) {
+  const page = ctx.container.querySelector('#remoteActionsPage');
+  if (page) page.dataset.kind = kind;
 }
 
 function selectAction(id) {
@@ -177,6 +207,7 @@ function selectAction(id) {
 function applyKind() {
   const definition = selectedDefinition();
   const kind = definition ? 'setup' : 'newsletters';
+  setPageKind(kind);
   ctx.container.querySelectorAll('[data-for]').forEach((node) => { node.hidden = node.dataset.for !== kind; });
   ui.formTitle.textContent = definition ? definition.name : 'Newsletter subscription';
   ui.formHint.textContent = definition
@@ -239,9 +270,14 @@ function renderActionLog() {
 
 function openLogEntry(entry) {
   if (entry.kind === 'setup') {
+    // Show the custom action page: the action's own card when it is still in the list.
+    const match = actions.find((action) => Number(action.number) === Number(entry.actionNumber));
+    if (match && match.id !== selectedActionId) selectAction(match.id);
+    else if (!selectedDefinition()) setPageKind('setup');
     remoteSetupAction.showCheck(entry);
     return;
   }
+  if (selectedDefinition()) selectAction(BUILTIN_ID);
   if (!servers.some((server) => server.workertag === entry.workertag)) {
     ctx.setStatus(`The worker "${entry.workertag}" is not saved any more, so its job cannot be opened.`, true);
     return;
@@ -417,7 +453,9 @@ function readOptionalPositiveInteger(input, label) {
 
 function refreshStart() {
   if (!ui.startBtn) return;
-  ui.startBtn.disabled = startBusy || (selectedDefinition() ? remoteSetupAction.isActive() : isLive());
+  ui.startBtn.disabled = startBusy
+    || (selectedDefinition() ? (remoteSetupAction.isActive() || remoteQueue.isActive()) : isLive());
+  markRunningCards();
 }
 
 async function onStart() {
@@ -427,7 +465,7 @@ async function onStart() {
 
 // Custom action: the form fields live in remoteSetupAction.js; the common choices are checked here.
 async function startSetup() {
-  if (remoteSetupAction.isActive()) return;
+  if (remoteSetupAction.isActive() || remoteQueue.isActive()) return;
   setMessage(ui.formMessage, '');
   const workertag = ui.worker.value;
   try {
@@ -763,11 +801,28 @@ function init(options) {
   remoteSetupAction.init({
     confirm: (dialog) => ctx.confirm(dialog),
     setStatus: (message, isError) => ctx.setStatus(message, isError),
-    notify: (title, body) => notifyDesktop(title, body),
+    notify: (title, body, force) => notifyDesktop(title, body, force),
     setFormMessage: (text, isError) => setMessage(ui.formMessage, text, isError),
     refreshStart: () => refreshStart(),
     getListsByIds: (ids) => ctx.getLists().filter((list) => ids.includes(list.id)),
     logChanged: () => renderActionLog(),
+    getActions: () => actions,
+    queueActive: () => remoteQueue.isActive(),
+    log: actionLog
+  });
+  remoteQueue.init({
+    confirm: (dialog) => ctx.confirm(dialog),
+    setStatus: (message, isError) => ctx.setStatus(message, isError),
+    notify: (title, body, force) => notifyDesktop(title, body, force),
+    getActions: () => actions,
+    getWorker: () => (ui.worker ? ui.worker.value : ''),
+    getSelectedLists: () => selectedLists(),
+    collectRecords: (lists) => collectRecords(lists),
+    getListsByIds: (ids) => ctx.getLists().filter((list) => ids.includes(list.id)),
+    confirmMismatch: (lists, workertag) => confirmMismatch(lists, workertag),
+    refreshStart: () => refreshStart(),
+    showCheck: (entry, options) => remoteSetupAction.showCheck(entry, options),
+    logEntries: () => actionLog.all(),
     log: actionLog
   });
 }
@@ -780,6 +835,7 @@ async function show() {
       loadPage();
       bind();
       remoteSetupAction.bind();
+      remoteQueue.bind();
       mounted = true;
     } catch (error) {
       ctx.container.textContent = `Remote Actions could not be loaded: ${error.message}`;
@@ -793,6 +849,7 @@ async function show() {
   renderJob();
   if (firstTime) {
     resumeStoredJob();
+    await remoteQueue.resume();
     remoteSetupAction.resume();
   }
   loadHistory();
