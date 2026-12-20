@@ -8,6 +8,8 @@ const crypto = require('crypto');
 
 const FILE_NAME = 'remoteActionsData.json';
 const MAX_LOG_ENTRIES = 200;
+// Steps a custom action can run after it finishes (described in afterActions.js).
+const AFTER_STEPS = new Set(['sortSpam']);
 
 let filePath = '';
 let queue = Promise.resolve();
@@ -53,7 +55,9 @@ function normalizeAction(raw, label) {
   if (!Number.isSafeInteger(number) || number < 1) throw new Error(`${label}: the action number must be a whole number of 1 or more.`);
   if (!name) throw new Error(`${label}: enter the action name.`);
   if (name.length > 120) throw new Error(`${label}: the action name is too long (120 characters at most).`);
-  return { id: String(item.id || '').trim() || crypto.randomUUID(), number, name };
+  const action = { id: String(item.id || '').trim() || crypto.randomUUID(), number, name };
+  if (AFTER_STEPS.has(item.after)) action.after = item.after;
+  return action;
 }
 
 function safe(handler) {

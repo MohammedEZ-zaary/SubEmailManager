@@ -75,6 +75,12 @@
 .ra-tag { flex: 0 0 auto; padding: 1px 9px; color: var(--active-text); background: var(--active-bg); border-radius: 999px; font-size: 11px; font-weight: 650; }
 .ra-tag.is-empty { color: var(--muted); background: color-mix(in srgb, var(--muted) 14%, transparent); font-weight: 500; }
 .ra-list-count { flex: 0 0 auto; min-width: 64px; color: var(--muted); font-size: 12px; text-align: right; }
+.ra-group-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 10px; padding: 7px 12px; background: var(--surface-solid); border-bottom: 1px solid var(--line); }
+.ra-group-head .ra-tag { font-size: 12px; }
+.ra-group-info { flex: 1; min-width: 0; color: var(--muted); font-size: 11.5px; }
+.ra-group-toggle { font-size: 12px; }
+.ra-group-toggle:disabled { color: var(--muted); cursor: default; text-decoration: none; }
+.ra-table tr.ra-row-outside td { color: var(--muted); opacity: .55; }
 .ra-empty { margin: 0; padding: 16px; color: var(--muted); font-size: 13px; text-align: center; }
 
 .ra-warning { margin-top: 14px; padding: 12px 14px; color: var(--text); background: color-mix(in srgb, #f59e0b 14%, transparent); border: 1px solid color-mix(in srgb, #f59e0b 45%, transparent); border-radius: 12px; font-size: 12.5px; line-height: 1.5; }
@@ -102,12 +108,15 @@
 .ra-detail-grid dd { margin: 0; overflow-wrap: anywhere; }
 
 /* action queue */
-.ra-queue-add { display: grid; grid-template-columns: minmax(0, 2fr) minmax(90px, 1fr) auto; gap: 12px; align-items: end; margin-bottom: 12px; }
+.ra-queue-sections { display: grid; gap: 16px; }
+.ra-queue-sections:empty { display: none; }
+.ra-queue .field { margin-bottom: 12px; }
 .ra-queue-btn { min-width: 30px; margin-left: 4px; padding: 3px 8px; }
-.ra-decision { border-color: color-mix(in srgb, #f59e0b 50%, transparent); box-shadow: inset 4px 0 0 #e0a030; }
+.ra-decision-inline { margin-top: 12px; padding: 12px 14px; background: color-mix(in srgb, #f59e0b 12%, transparent); border: 1px solid color-mix(in srgb, #f59e0b 45%, transparent); border-radius: 12px; box-shadow: inset 4px 0 0 #e0a030; }
+.ra-decision-inline .ra-hint { margin: 4px 0 0; }
+.ra-decision-inline .ra-decision-buttons { margin-top: 10px; }
 .ra-decision-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
 
 @media (max-width: 900px) {
-  .ra-queue-add { grid-template-columns: 1fr; }
   .ra-form-grid, .rs-grid { grid-template-columns: 1fr; }
 }

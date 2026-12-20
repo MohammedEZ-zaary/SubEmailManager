@@ -12,6 +12,7 @@ const { ipcRenderer } = require('electron');
 const remoteSetupAction = require('./remoteSetupAction');
 const actionLog = require('./remoteActionLog');
 const remoteQueue = require('./remoteQueue');
+const afterActions = require('./afterActions');
 
 const POLL_MS = 5000;
 const MAX_RESULT_ROWS = 300;
@@ -76,14 +77,15 @@ function bind() {
     jobStatus: 'raJobStatus', progressBar: 'raProgressBar', progressText: 'raProgressText',
     jobMessage: 'raJobMessage', emailTable: 'raEmailTable', resultTable: 'raResultTable',
     historyBtn: 'raHistoryBtn', historyMessage: 'raHistoryMessage', history: 'raHistory',
-    notifyToggle: 'raNotifyToggle', notifyTest: 'raNotifyTestBtn', addActionBtn: 'raAddActionBtn',
+    addToQueueBtn: 'raAddToQueueBtn', notifyToggle: 'raNotifyToggle', notifyTest: 'raNotifyTestBtn', addActionBtn: 'raAddActionBtn',
     actionCards: 'raActionCards', addForm: 'raAddActionForm', addNumber: 'raNewActionNumber', addName: 'raNewActionName',
     addSave: 'raAddActionSave', addCancel: 'raAddActionCancel', addMessage: 'raAddActionMessage',
-    formTitle: 'raFormTitle', formHint: 'raFormHint', actionLog: 'raLog'
+    formTitle: 'raFormTitle', formHint: 'raFormHint', actionLog: 'raLog', after: 'raSetupAfter', afterHint: 'raSetupAfterHint'
   };
   Object.entries(ids).forEach(([key, id]) => { ui[key] = document.getElementById(id); });
 
   ui.worker.addEventListener('change', () => {
+    remoteSetupAction.setView(ui.worker.value);
     renderWorkerHint();
     renderWarning();
     loadHistory();
@@ -97,6 +99,17 @@ function bind() {
   });
   ui.groupSize.addEventListener('input', renderWarning);
   ui.startBtn.addEventListener('click', onStart);
+  ui.addToQueueBtn.addEventListener('click', () => {
+    const definition = selectedDefinition();
+    const result = remoteQueue.addAction(definition, Number(document.getElementById('raSetupLoops').value), ui.worker.value);
+    setMessage(ui.formMessage, result.message, !result.ok);
+  });
+  Object.entries(afterActions.STEPS).forEach(([id, step]) => {
+    const option = el('option', '', step.label);
+    option.value = id;
+    ui.after.append(option);
+  });
+  ui.after.addEventListener('change', saveAfterStep);
   ui.cancelBtn.addEventListener('click', cancelJob);
   ui.historyBtn.addEventListener('click', loadHistory);
 
@@ -215,7 +228,37 @@ function applyKind() {
     : 'Choose the worker, the sub lists and how many newsletters each email subscribes to.';
   ui.startBtn.textContent = definition ? 'Start action' : 'Start subscription job';
   remoteSetupAction.applyDefinition(definition);
+  renderAfterStep(definition);
   refreshStart();
+}
+
+// ---------- "after the action" step of the selected custom action ----------
+
+function renderAfterStep(definition) {
+  if (!ui.after) return;
+  ui.after.value = definition && afterActions.STEPS[definition.after] ? definition.after : '';
+  const step = afterActions.STEPS[ui.after.value];
+  ui.afterHint.textContent = step ? step.hint : 'Optional. Choose an extra step to run once this action has finished and its global check is done.';
+}
+
+async function saveAfterStep() {
+  const definition = selectedDefinition();
+  if (!definition) return;
+  const value = ui.after.value;
+  const reply = await ipcRenderer.invoke('remote:actions-save', {
+    actions: actions.map((action) => (action.id === definition.id ? { ...action, after: value } : action))
+  });
+  if (!reply.ok) {
+    setMessage(ui.formMessage, reply.error || 'Could not save the choice.', true);
+    renderAfterStep(definition);
+    return;
+  }
+  actions = reply.actions;
+  const updated = selectedDefinition();
+  remoteSetupAction.applyDefinition(updated);
+  renderAfterStep(updated);
+  const step = afterActions.STEPS[value];
+  setMessage(ui.formMessage, step ? `After "${definition.name}" finishes, the worker will run: ${step.label}.` : `Nothing runs after "${definition.name}" now.`);
 }
 
 async function saveNewAction() {
@@ -318,6 +361,7 @@ async function loadServers() {
     if (servers.some((server) => server.workertag === previous)) ui.worker.value = previous;
   }
   ui.worker.disabled = servers.length === 0;
+  remoteSetupAction.setView(ui.worker.value);
   renderWorkerHint(reply.ok ? '' : reply.error);
 }
 
@@ -344,6 +388,56 @@ function renderWorkerHint(errorText) {
 
 // ---------- sub lists ----------
 
+// Draws the sub list rows grouped by tag (lists with the same tag together, "no tag" last). Each group has a
+// header with the tag, its number of lists and emails, and a button to tick or clear the whole group.
+// makeRow(list) returns the <label> row of one list (its checkbox is the row's <input>).
+function appendListsByTag(box, lists, makeRow) {
+  const groups = new Map();
+  lists.forEach((list) => {
+    const name = String(list.tag || '').trim();
+    const key = name.toLowerCase();
+    if (!groups.has(key)) groups.set(key, { tag: name, lists: [] });
+    groups.get(key).lists.push(list);
+  });
+  const ordered = [...groups.values()].sort((a, b) => {
+    if (!a.tag) return 1;
+    if (!b.tag) return -1;
+    return a.tag.localeCompare(b.tag, undefined, { numeric: true, sensitivity: 'base' });
+  });
+  ordered.forEach((group) => {
+    const emailCount = group.lists.reduce((sum, list) => sum + list.emails.length, 0);
+    const head = el('div', 'ra-group-head');
+    const pill = el('span', 'ra-tag', group.tag || 'no tag');
+    if (!group.tag) pill.classList.add('is-empty');
+    const info = el('span', 'ra-group-info', `${group.lists.length} list${group.lists.length === 1 ? '' : 's'} · ${emailCount} email${emailCount === 1 ? '' : 's'}`);
+    const toggle = el('button', 'ra-link ra-group-toggle');
+    toggle.type = 'button';
+    head.append(pill, info, toggle);
+    box.append(head);
+
+    const rows = group.lists.map(makeRow);
+    const boxes = rows.map((row) => row.querySelector('input'));
+    const usable = () => boxes.filter((input) => !input.disabled);
+    const sync = () => {
+      const all = usable().length > 0 && usable().every((input) => input.checked);
+      toggle.textContent = all ? 'Clear' : 'Select all';
+      toggle.disabled = usable().length === 0;
+    };
+    boxes.forEach((input) => input.addEventListener('change', sync));
+    toggle.addEventListener('click', () => {
+      const target = !(usable().length > 0 && usable().every((input) => input.checked));
+      usable().forEach((input) => {
+        if (input.checked === target) return;
+        input.checked = target;
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      sync();
+    });
+    sync();
+    rows.forEach((row) => box.append(row));
+  });
+}
+
 function renderLists() {
   const lists = ctx.getLists();
   selectedListIds = new Set([...selectedListIds].filter((id) => lists.some((list) => list.id === id)));
@@ -352,18 +446,16 @@ function renderLists() {
     ui.lists.append(el('p', 'ra-empty', 'No sub lists yet. Create one in the Main section.'));
     return;
   }
-  lists.forEach((list) => {
+  appendListsByTag(ui.lists, lists, (list) => {
     const row = el('label', 'ra-list-row');
     const box = document.createElement('input');
     box.type = 'checkbox';
     box.value = list.id;
     box.checked = selectedListIds.has(list.id);
     const name = el('span', 'ra-list-name', list.name || 'Untitled list');
-    const tag = el('span', 'ra-tag', list.tag ? list.tag : 'no tag');
-    if (!list.tag) tag.classList.add('is-empty');
     const count = el('span', 'ra-list-count', `${list.emails.length} email${list.emails.length === 1 ? '' : 's'}`);
-    row.append(box, name, tag, count);
-    ui.lists.append(row);
+    row.append(box, name, count);
+    return row;
   });
 }
 
@@ -454,7 +546,7 @@ function readOptionalPositiveInteger(input, label) {
 function refreshStart() {
   if (!ui.startBtn) return;
   ui.startBtn.disabled = startBusy
-    || (selectedDefinition() ? (remoteSetupAction.isActive() || remoteQueue.isActive()) : isLive());
+    || (selectedDefinition() ? (remoteSetupAction.isActive(ui.worker.value) || remoteQueue.isActive(ui.worker.value)) : isLive());
   markRunningCards();
 }
 
@@ -465,9 +557,9 @@ async function onStart() {
 
 // Custom action: the form fields live in remoteSetupAction.js; the common choices are checked here.
 async function startSetup() {
-  if (remoteSetupAction.isActive() || remoteQueue.isActive()) return;
-  setMessage(ui.formMessage, '');
   const workertag = ui.worker.value;
+  if (remoteSetupAction.isActive(workertag) || remoteQueue.isActive(workertag)) return;
+  setMessage(ui.formMessage, '');
   try {
     if (!workertag) throw new Error('Choose a worker tag. Add one in Settings > Remote Server Settings if the list is empty.');
     const lists = selectedLists();
@@ -807,21 +899,26 @@ function init(options) {
     getListsByIds: (ids) => ctx.getLists().filter((list) => ids.includes(list.id)),
     logChanged: () => renderActionLog(),
     getActions: () => actions,
-    queueActive: () => remoteQueue.isActive(),
+    queueActive: (tag) => remoteQueue.isActive(tag),
     log: actionLog
   });
   remoteQueue.init({
     confirm: (dialog) => ctx.confirm(dialog),
     setStatus: (message, isError) => ctx.setStatus(message, isError),
     notify: (title, body, force) => notifyDesktop(title, body, force),
-    getActions: () => actions,
-    getWorker: () => (ui.worker ? ui.worker.value : ''),
+    getLists: () => ctx.getLists(),
     getSelectedLists: () => selectedLists(),
     collectRecords: (lists) => collectRecords(lists),
     getListsByIds: (ids) => ctx.getLists().filter((list) => ids.includes(list.id)),
     confirmMismatch: (lists, workertag) => confirmMismatch(lists, workertag),
     refreshStart: () => refreshStart(),
     showCheck: (entry, options) => remoteSetupAction.showCheck(entry, options),
+    viewWorker: (tag) => {
+      if (!servers.some((server) => server.workertag === tag)) return;
+      ui.worker.value = tag;
+      ui.worker.dispatchEvent(new Event('change'));
+    },
+    isViewing: (tag) => Boolean(ui.worker) && ui.worker.value === tag,
     logEntries: () => actionLog.all(),
     log: actionLog
   });
@@ -845,6 +942,7 @@ async function show() {
   await loadServers();
   if (firstTime) await loadStore();
   renderLists();
+  remoteQueue.refresh();
   renderWarning();
   renderJob();
   if (firstTime) {

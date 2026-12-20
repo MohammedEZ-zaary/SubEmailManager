@@ -9,6 +9,7 @@
 const { ipcRenderer } = require('electron');
 const dataUtils = require('./data-utils');
 const globalCheck = require('./globalCheck');
+const afterActions = require('./afterActions');
 
 const POLL_MS = 5000;
 const LOG_LINES = 100;
@@ -20,15 +21,12 @@ const LOG_KEYS = ['log', 'logs', 'logTail', 'tail', 'lines', 'progress', 'progre
 let host = null;
 const ui = {};
 let definition = null; // the action card that is selected
-let job = null;        // { entry, live, status, data, lastError }
-let pollTimer = null;
-let pollToken = 0;
-let startBusy = false;
-let cancelBusy = false;
-let checkBusy = false;
-let refreshing = false; // a status request is on its way
-let lastUpdateAt = 0;   // when the worker last answered
-let nextPollAt = 0;     // when the next status request is due
+// One job per worker, so several workers can run at the same time. The panels show the job of the worker
+// that is chosen in the form (viewTag). A job is { entry, live, status, data, lastError, token, timer,
+// refreshing, lastUpdateAt, nextPollAt, cancelBusy, checkBusy }.
+const jobs = new Map();
+const startBusy = new Set(); // worker tags whose action is being started
+let viewTag = '';
 let finishedHandler = null; // called when a run that belongs to a queue reaches its final status
 
 const el = (tag, className, text) => {
@@ -81,12 +79,29 @@ function bind() {
     jobStatus: 'raSetupJobStatus', cancelBtn: 'raSetupCancelBtn', checkBtn: 'raSetupCheckBtn',
     jobMessage: 'raSetupJobMessage', refresh: 'raSetupRefresh', details: 'raSetupDetails',
     log: 'raSetupLog', raw: 'raSetupRaw', checkPanel: 'raCheckPanel',
-    checkMeta: 'raCheckMeta', checkSummary: 'raCheckSummary', checkSections: 'raCheckSections'
+    checkMeta: 'raCheckMeta', checkSummary: 'raCheckSummary', checkSections: 'raCheckSections',
+    extrasPanel: 'raExtrasPanel', extrasTitle: 'raExtrasTitle', extrasMeta: 'raExtrasMeta', extrasMessage: 'raExtrasMessage',
+    extrasSummary: 'raExtrasSummary', extrasTable: 'raExtrasTable', extrasCopy: 'raExtrasCopyBtn', extrasRun: 'raExtrasRunBtn',
+    extrasLive: 'raExtrasLiveBtn', extrasTop: 'raExtrasTop', extrasTopWrap: 'raExtrasTopWrap', extrasSelection: 'raExtrasSelection'
   };
   Object.entries(ids).forEach(([key, id]) => { ui[key] = document.getElementById(id); });
   ui.number.addEventListener('input', updateNumberHint);
   ui.cancelBtn.addEventListener('click', cancelJob);
-  ui.checkBtn.addEventListener('click', () => { if (job) runCheck(job).catch(() => {}); });
+  ui.checkBtn.addEventListener('click', () => { const item = viewJob(); if (item) runCheck(item).catch(() => {}); });
+  afterActions.TOP_CHOICES.forEach((value) => {
+    const option = el('option', '', topLabel(value));
+    option.value = String(value);
+    ui.extrasTop.append(option);
+  });
+  ui.extrasTop.addEventListener('change', () => {
+    topCount = Number(ui.extrasTop.value);
+    try { localStorage.setItem(TOP_KEY, String(topCount)); } catch (error) { /* only a convenience */ }
+    if (extrasEntry) showExtras(extrasEntry);
+  });
+  const extrasFail = (error) => { setMessage(ui.extrasMessage, error.message, true); host.setStatus(error.message, true); };
+  ui.extrasCopy.addEventListener('click', () => { if (extrasHandler) extrasHandler.copy().catch(extrasFail); });
+  ui.extrasLive.addEventListener('click', () => { if (extrasHandler) extrasHandler.live().catch(extrasFail); });
+  ui.extrasRun.addEventListener('click', () => { if (extrasHandler) extrasHandler.run(); });
   // Once a second: only the small "running for / updated / next refresh" line changes.
   setInterval(renderRefresh, 1000);
 }
@@ -112,10 +127,31 @@ function readInt(input, label) {
   return value;
 }
 
-const isActive = () => startBusy || Boolean(job && job.live);
+const viewJob = () => jobs.get(viewTag) || null;
 
-// The number of the action that is running now, or null.
-const runningActionNumber = () => (job && job.live ? Number(job.entry.actionNumber) : null);
+// True while an action is starting or running on that worker (default: the worker shown in the form).
+function isActive(tag) {
+  const name = tag === undefined ? viewTag : tag;
+  const item = jobs.get(name);
+  return startBusy.has(name) || Boolean(item && item.live);
+}
+
+// The number of the action that is running on the shown worker, or null.
+const runningActionNumber = () => {
+  const item = viewJob();
+  return item && item.live ? Number(item.entry.actionNumber) : null;
+};
+
+// The worker chosen in the form: its job is the one shown.
+function setView(tag) {
+  viewTag = String(tag || '');
+  if (!ui.jobPanel) return;
+  const item = viewJob();
+  if (item && item.entry.check) showCheck(item.entry, { scroll: false });
+  else { ui.checkPanel.hidden = true; ui.extrasPanel.hidden = true; }
+  setMessage(ui.jobMessage, '');
+  renderJob();
+}
 
 // params: { workertag, lists, records } (the common choices made in remoteActions.js). Returns true when started.
 async function start({ workertag, lists, records }) {
@@ -137,7 +173,7 @@ async function launch(options) {
   const loops = options.loops;
   const sameAsSaved = action === Number(def.number);
 
-  startBusy = true;
+  startBusy.add(workertag);
   host.refreshStart();
   try {
     // The emails always go to the worker's mail file first (the action works on that file).
@@ -177,12 +213,15 @@ async function launch(options) {
       entry.queueTotal = options.queueTotal;
     }
     if (options.liveCheck) entry.liveCheck = options.liveCheck;
+    // The "after the action" step chosen for this action (not for a live check, and only for the saved number).
+    const saved = (host.getActions() || []).find((item) => Number(item.number) === Number(action));
+    if (saved && saved.after && sameAsSaved && !options.liveCheck && afterActions.STEPS[saved.after]) entry.after = saved.after;
     await host.log.upsert(entry);
     attach(entry);
     host.setFormMessage(`Action started on ${workertag} (job ${shortId(entry.jobId)}).`);
     return entry;
   } finally {
-    startBusy = false;
+    startBusy.delete(workertag);
     host.refreshStart();
   }
 }
@@ -195,108 +234,114 @@ function setFinishedHandler(handler) {
 
 // ---------- tracking ----------
 
-function storeJob() {
+function storeJobs() {
   try {
-    if (job && job.live) localStorage.setItem(STORAGE_KEY, JSON.stringify({ logId: job.entry.id }));
+    const ids = [...jobs.values()].filter((item) => item.live).map((item) => item.entry.id);
+    if (ids.length) localStorage.setItem(STORAGE_KEY, JSON.stringify({ logIds: ids }));
     else localStorage.removeItem(STORAGE_KEY);
   } catch (error) { /* storage is only a convenience */ }
 }
 
 function attach(entry) {
-  stopPolling();
-  ui.checkPanel.hidden = true;
-  job = { entry, live: true, status: entry.status || 'running', data: null, lastError: '' };
-  lastUpdateAt = 0;
-  nextPollAt = 0;
-  storeJob();
-  renderJob();
-  startPolling();
+  const previous = jobs.get(entry.workertag);
+  if (previous) stopPolling(previous);
+  const item = {
+    entry, live: true, status: entry.status || 'running', data: null, lastError: '', token: 0, timer: null,
+    refreshing: false, lastUpdateAt: 0, nextPollAt: 0, cancelBusy: false, checkBusy: false
+  };
+  jobs.set(entry.workertag, item);
+  if (entry.workertag === viewTag) { ui.checkPanel.hidden = true; ui.extrasPanel.hidden = true; }
+  storeJobs();
+  renderJob(item);
+  startPolling(item);
 }
 
-// Called once after the page is built: continue a job that was running when the app was closed.
+// Called once after the page is built: continue the jobs that were running when the app was closed.
 function resume() {
   let stored = null;
   try { stored = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null'); } catch (error) { stored = null; }
-  if (!stored || !stored.logId) return;
-  const entry = host.log.get(stored.logId);
-  if (!entry || entry.kind !== 'setup' || (TERMINAL.has(entry.status) && entry.finishedAt)) {
-    try { localStorage.removeItem(STORAGE_KEY); } catch (error) { /* ignore */ }
-    return;
-  }
-  attach(entry);
+  const ids = stored && Array.isArray(stored.logIds) ? stored.logIds : (stored && stored.logId ? [stored.logId] : []);
+  ids.forEach((id) => {
+    const entry = host.log.get(id);
+    if (!entry || entry.kind !== 'setup' || (TERMINAL.has(entry.status) && entry.finishedAt)) return;
+    attach(entry);
+  });
+  storeJobs();
 }
 
-function stopPolling() {
-  pollToken += 1;
-  clearTimeout(pollTimer);
-  pollTimer = null;
-  refreshing = false;
+function stopPolling(item) {
+  item.token += 1;
+  clearTimeout(item.timer);
+  item.timer = null;
+  item.refreshing = false;
 }
 
 // Asks the worker for the job status now, then again every 5 seconds until the job has a final status.
-function startPolling() {
-  stopPolling();
-  const token = pollToken;
+function startPolling(item) {
+  stopPolling(item);
+  const token = item.token;
+  const stale = () => token !== item.token || jobs.get(item.entry.workertag) !== item;
   const tick = async () => {
-    const current = job;
-    if (token !== pollToken || !current) return;
-    refreshing = true;
+    if (stale()) return;
+    item.refreshing = true;
     renderRefresh();
     const reply = await ipcRenderer.invoke('remote:setup-status', {
-      workertag: current.entry.workertag, jobId: current.entry.jobId, tail: LOG_LINES
+      workertag: item.entry.workertag, jobId: item.entry.jobId, tail: LOG_LINES
     });
-    if (token !== pollToken || current !== job) return;
-    refreshing = false;
+    if (stale()) return;
+    item.refreshing = false;
 
     if (reply.ok && reply.data) {
       const info = unwrapJob(reply.data);
-      current.data = info;
-      current.status = String(info.status || current.status);
-      current.lastError = '';
-      lastUpdateAt = Date.now();
-      renderJob();
-      if (TERMINAL.has(current.status)) {
-        finish(current).catch((error) => host.setStatus(`Could not finish the action log: ${error.message}`, true));
+      item.data = info;
+      item.status = String(info.status || item.status);
+      item.lastError = '';
+      item.lastUpdateAt = Date.now();
+      renderJob(item);
+      if (TERMINAL.has(item.status)) {
+        finish(item).catch((error) => host.setStatus(`Could not finish the action log: ${error.message}`, true));
         return;
       }
     } else if (reply.status === 404) {
-      current.live = false;
-      current.lastError = 'The worker does not know this job any more.';
-      storeJob();
-      renderJob();
+      item.live = false;
+      item.lastError = 'The worker does not know this job any more.';
+      storeJobs();
+      renderJob(item);
       return;
     } else {
-      current.lastError = `${reply.error || 'No answer from the worker.'} Trying again in ${POLL_MS / 1000} seconds.`;
-      renderJob();
+      item.lastError = `${reply.error || 'No answer from the worker.'} Trying again in ${POLL_MS / 1000} seconds.`;
+      renderJob(item);
     }
-    nextPollAt = Date.now() + POLL_MS;
+    item.nextPollAt = Date.now() + POLL_MS;
     renderRefresh();
-    pollTimer = setTimeout(tick, POLL_MS);
+    item.timer = setTimeout(tick, POLL_MS);
   };
   tick();
 }
 
 // Asks the worker to stop the running action (no question asked: callers ask first). True when it was requested.
-async function cancelActive() {
-  if (!job || !job.live || cancelBusy) return false;
-  cancelBusy = true;
-  renderJob();
-  const reply = await ipcRenderer.invoke('remote:setup-cancel', { workertag: job.entry.workertag, jobId: job.entry.jobId });
-  cancelBusy = false;
-  if (!job) return false;
+// tag: the worker (default: the shown one).
+async function cancelActive(tag) {
+  const item = jobs.get(tag === undefined ? viewTag : tag);
+  if (!item || !item.live || item.cancelBusy) return false;
+  item.cancelBusy = true;
+  renderJob(item);
+  const reply = await ipcRenderer.invoke('remote:setup-cancel', { workertag: item.entry.workertag, jobId: item.entry.jobId });
+  item.cancelBusy = false;
   if (reply.ok) {
-    job.status = 'cancelling';
-    setMessage(ui.jobMessage, 'Cancellation requested.');
-  } else {
+    item.status = 'cancelling';
+    if (item.entry.workertag === viewTag) setMessage(ui.jobMessage, 'Cancellation requested.');
+  } else if (item.entry.workertag === viewTag) {
     setMessage(ui.jobMessage, reply.error || 'Could not cancel the action.', true);
   }
-  renderJob();
+  renderJob(item);
   return Boolean(reply.ok);
 }
 
 async function cancelJob() {
-  if (!job || !job.live || cancelBusy) return;
-  const inQueue = Boolean(job.entry.queueId);
+  const item = viewJob();
+  if (!item || !item.live || item.cancelBusy) return;
+  const inQueue = Boolean(item.entry.queueId);
   const confirmed = await host.confirm({
     title: 'Cancel this action?',
     message: inQueue
@@ -307,8 +352,8 @@ async function cancelJob() {
     kind: 'danger',
     danger: true
   });
-  if (!confirmed || !job || !job.live) return;
-  await cancelActive();
+  if (!confirmed || !item.live) return;
+  await cancelActive(item.entry.workertag);
 }
 
 // The action reached a final status: save it in the log, run the global check, tell the user.
@@ -318,8 +363,8 @@ async function finish(current) {
   entry.status = current.status;
   entry.finishedAt = new Date().toISOString();
   entry.logTail = extractLog(current.data).slice(-LOG_LINES);
-  storeJob();
-  renderJob();
+  storeJobs();
+  renderJob(current);
   await host.log.upsert(entry);
 
   // A queue step tells the user itself (it may have to ask a question), so the usual notification is skipped.
@@ -332,7 +377,13 @@ async function finish(current) {
       if (check) summary = globalCheck.summarize(check);
     } catch (error) {
       summary = 'the global check failed';
-      setMessage(ui.jobMessage, `Global check failed: ${error.message}`, true);
+      if (entry.workertag === viewTag) setMessage(ui.jobMessage, `Global check failed: ${error.message}`, true);
+    }
+    if (entry.after && afterActions.STEPS[entry.after]) {
+      const step = afterActions.STEPS[entry.after];
+      const result = await runAfter(entry).catch((error) => ({ error: error.message }));
+      const note = result && result.error ? `${step.label} failed` : (result && result.summary) || '';
+      if (note) summary = summary ? `${summary} · ${note}` : note;
     }
     if (!inQueue) host.notify(`Action finished: ${name}`, `Worker ${entry.workertag}${summary ? ` · ${summary}` : ''}`);
     host.setStatus(`Action finished: ${name}.${summary ? ` ${summary}.` : ''}`);
@@ -355,9 +406,9 @@ async function finish(current) {
 // ---------- global check ----------
 
 async function runCheck(current) {
-  if (checkBusy) return null;
-  checkBusy = true;
-  renderJob();
+  if (current.checkBusy) return null;
+  current.checkBusy = true;
+  renderJob(current);
   try {
     const entry = current.entry;
     const files = {};
@@ -378,18 +429,158 @@ async function runCheck(current) {
     };
     if (lists.length === 0) entry.check.note = 'The selected sub lists no longer exist, so nothing could be compared.';
     await host.log.upsert(entry);
-    showCheck(entry);
+    if (entry.workertag === viewTag) showCheck(entry);
     host.logChanged();
     return entry.check;
   } finally {
-    checkBusy = false;
-    renderJob();
+    current.checkBusy = false;
+    renderJob(current);
   }
+}
+
+// ---------- after the action ----------
+
+// Runs the step chosen for the action (entry.after) and saves its result in the log entry.
+async function runAfter(entry) {
+  const id = entry.after;
+  if (!id || !afterActions.STEPS[id]) return null;
+  const result = await afterActions.run(id, entry.workertag);
+  entry.extras = { ...(entry.extras || {}), [id]: result };
+  await host.log.upsert(entry);
+  if (entry.workertag === viewTag) showExtras(entry);
+  host.logChanged();
+  return result;
+}
+
+let extrasBusy = false;
+let extrasHandler = null;
+let extrasEntry = null;
+const TOP_KEY = 'remoteSpamTop';
+let topCount = 10; // how many of the top rows are selected; 0 = all
+try {
+  const saved = Number(localStorage.getItem(TOP_KEY));
+  if (afterActions.TOP_CHOICES.includes(saved)) topCount = saved;
+} catch (error) { /* keep the default */ }
+
+const topLabel = (value) => (value === 0 ? 'All' : `Top ${value}`);
+const RECORD_FIELDS = ['email', 'password', 'proxy', 'proxy_port', 'backup_email', 'authontication_code', 'backup_code'];
+
+// The selected top rows of a step result, and their records from the sub lists of the run (the raw text and the
+// live check need the password, proxy and so on). Emails that are in no selected sub list are counted in "missing".
+function topSelection(entry, step, result) {
+  const rows = topCount === 0 ? result.rows : result.rows.slice(0, topCount);
+  const lists = host.getListsByIds((entry.lists || []).map((list) => list.id));
+  const byEmail = new Map();
+  lists.forEach((list) => list.emails.forEach((record) => {
+    const key = String(record.email || '').trim().toLowerCase();
+    if (key && !byEmail.has(key)) byEmail.set(key, record);
+  }));
+  const seen = new Set();
+  const records = [];
+  let missing = 0;
+  rows.forEach((values) => {
+    const key = String(values[step.emailIndex] || '').trim().toLowerCase();
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    const record = byEmail.get(key);
+    if (!record) { missing += 1; return; }
+    const copy = {};
+    RECORD_FIELDS.forEach((field) => { copy[field] = String(record[field] || ''); });
+    records.push(copy);
+  });
+  return { rows, records, missing };
+}
+
+// Shows the saved result of the step of a log entry. Hidden when the action has no such step.
+function showExtras(entry) {
+  const id = entry && entry.after;
+  const step = id && afterActions.STEPS[id];
+  if (!step) { ui.extrasPanel.hidden = true; extrasEntry = null; return; }
+  extrasEntry = entry;
+  const result = entry.extras && entry.extras[id];
+  const usable = Boolean(result && !result.error && result.rows.length > 0);
+  const selectable = typeof step.emailIndex === 'number';
+  ui.extrasPanel.hidden = false;
+  ui.extrasTitle.textContent = step.label;
+  ui.extrasMeta.textContent = `${entry.actionName} (#${entry.actionNumber}) · Worker ${entry.workertag}${result ? ` · ${formatTime(result.ranAt)}` : ''}`;
+  setMessage(ui.extrasMessage, '');
+  ui.extrasSummary.textContent = '';
+  ui.extrasSelection.textContent = '';
+  ui.extrasTable.replaceChildren();
+  ui.extrasRun.textContent = result ? 'Run again' : 'Run now';
+  ui.extrasRun.disabled = extrasBusy;
+  ui.extrasTopWrap.hidden = !selectable;
+  ui.extrasLive.hidden = !selectable;
+  ui.extrasTop.value = String(topCount);
+  ui.extrasCopy.disabled = true;
+  ui.extrasLive.disabled = true;
+  let selection = null;
+
+  if (!result) {
+    ui.extrasSummary.textContent = 'This step has not run for this action yet.';
+  } else if (result.error) {
+    setMessage(ui.extrasMessage, `${step.label} failed: ${result.error}`, true);
+  } else {
+    const shown = result.rows.length;
+    const more = result.total > shown ? ` Showing the first ${shown.toLocaleString()} of ${result.total.toLocaleString()}; the full result is saved on the worker.` : '';
+    ui.extrasSummary.textContent = `${result.summary}.${more}`;
+    selection = selectable ? topSelection(entry, step, result) : null;
+    const head = el('thead');
+    const headRow = el('tr');
+    result.columns.forEach((column) => headRow.append(el('th', '', column)));
+    head.append(headRow);
+    const body = el('tbody');
+    if (shown === 0) {
+      const row = el('tr');
+      const cell = el('td', 'ra-empty-cell', 'The worker returned no records.');
+      cell.colSpan = result.columns.length;
+      row.append(cell);
+      body.append(row);
+    }
+    result.rows.forEach((values, index) => {
+      const row = el('tr', selectable && topCount !== 0 && index >= topCount ? 'ra-row-outside' : '');
+      values.forEach((value) => row.append(el('td', '', value === null || value === undefined ? '' : (typeof value === 'number' ? value.toLocaleString() : String(value)))));
+      body.append(row);
+    });
+    ui.extrasTable.append(head, body);
+    if (selection) {
+      const found = selection.records.length;
+      ui.extrasSelection.textContent = `${topLabel(topCount)} selected: ${plural(found, 'email')} found in the selected sub lists`
+        + `${selection.missing ? `, ${plural(selection.missing, 'email')} not in them (left out)` : ''}. Copy raw text and Live check use these.`;
+      ui.extrasCopy.disabled = found === 0;
+      ui.extrasLive.disabled = found === 0;
+    }
+  }
+
+  extrasHandler = {
+    copy: async () => {
+      if (!selection || selection.records.length === 0) return;
+      await ipcRenderer.invoke('clipboard:write', dataUtils.formatRawCopyData(selection.records));
+      ui.extrasCopy.textContent = 'Copied';
+      setTimeout(() => { ui.extrasCopy.textContent = 'Copy raw text'; }, 1500);
+      host.setStatus(`Copied ${plural(selection.records.length, 'record')} (${topLabel(topCount)} by spam count) as raw text.`);
+    },
+    live: () => liveCheck(entry, { label: `${step.label} · ${topLabel(topCount)}`, key: id }, { records: selection.records }),
+    run: async () => {
+      if (extrasBusy) return;
+      extrasBusy = true;
+      ui.extrasRun.disabled = true;
+      ui.extrasRun.textContent = 'Running…';
+      try {
+        await runAfter(entry);
+      } catch (error) {
+        setMessage(ui.extrasMessage, error.message, true);
+      } finally {
+        extrasBusy = false;
+        if (!ui.extrasPanel.hidden) { ui.extrasRun.disabled = false; ui.extrasRun.textContent = 'Run again'; }
+      }
+    }
+  };
 }
 
 // Runs the global check for a saved log entry (used by the queue when the app was closed during a check).
 function checkEntry(entry) {
-  return runCheck({ entry });
+  return runCheck({ entry, checkBusy: false });
 }
 
 function checkSection(file, data, entry) {
@@ -424,7 +615,7 @@ function checkSection(file, data, entry) {
     });
     live.addEventListener('click', () => {
       liveCheck(entry, file, data).catch((error) => {
-        setMessage(ui.jobMessage, error.message, true);
+        if (entry.workertag === viewTag) setMessage(ui.jobMessage, error.message, true);
         host.setStatus(error.message, true);
       });
     });
@@ -439,8 +630,8 @@ function checkSection(file, data, entry) {
 // "Live check": copies the emails of one check section to the _MAILS file on the worker and runs action 17
 // from the action list. When action 17 is not in the list, the emails are only copied to _MAILS.
 async function liveCheck(entry, file, data) {
-  if (isActive()) throw new Error('An action is already running. Wait for it to finish before starting a live check.');
-  if (host.queueActive()) throw new Error('The action queue is active. Finish or cancel the queue before starting a live check.');
+  if (isActive(entry.workertag)) throw new Error(`An action is already running on ${entry.workertag}. Wait for it to finish before starting a live check.`);
+  if (host.queueActive(entry.workertag)) throw new Error(`The action queue for ${entry.workertag} is active. Finish or cancel the queue before starting a live check.`);
   const records = Array.isArray(data.records) ? data.records.map((record) => ({ ...record })) : [];
   if (records.length === 0) throw new Error('There are no emails to send.');
 
@@ -459,13 +650,13 @@ async function liveCheck(entry, file, data) {
     kind: 'question'
   });
   if (!confirmed) return;
-  if (isActive() || host.queueActive()) throw new Error('Another action started in the meantime, so the live check was not started.');
+  if (isActive(workertag) || host.queueActive(workertag)) throw new Error('Another action started in the meantime, so the live check was not started.');
 
   if (!target) {
     const write = await ipcRenderer.invoke('remote:write-mails', { workertag, text: dataUtils.formatRawCopyData(records) });
     if (!write.ok) throw new Error(`Could not copy the emails to the worker. ${write.error || ''}`.trim());
     const message = `Copied ${count} (${file.label}) to _MAILS on ${workertag}. Action ${LIVE_CHECK_ACTION} is not in your action list, so it was not started.`;
-    setMessage(ui.jobMessage, message);
+    if (workertag === viewTag) setMessage(ui.jobMessage, message);
     host.setStatus(message);
     return;
   }
@@ -482,12 +673,13 @@ async function liveCheck(entry, file, data) {
     liveCheck: { from: entry.id, file: file.key }
   });
   host.setStatus(`Live check started: ${count} (${file.label}) sent to _MAILS, action ${started.actionNumber} is running on ${workertag}.`);
-  ui.jobPanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  if (workertag === viewTag) ui.jobPanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 // Shows the saved global check of a setup entry (used right after a run and from the action log).
 // options.scroll === false keeps the page where it is.
 function showCheck(entry, options) {
+  showExtras(entry);
   ui.checkPanel.hidden = false;
   ui.checkMeta.textContent = `${entry.actionName} (#${entry.actionNumber}) · Worker ${entry.workertag} · ${formatTime(entry.finishedAt || entry.startedAt)} · ${String(entry.status || '').replace(/_/g, ' ')}`;
   ui.checkSections.replaceChildren();
@@ -540,15 +732,15 @@ function formatValue(value) {
 }
 
 // A few facts about the job, taken from whatever fields the worker sent. Fields it did not send are left out.
-function renderDetails() {
+function renderDetails(item) {
   ui.details.replaceChildren();
-  if (!job) return;
-  const data = job.data || {};
-  const entry = job.entry;
+  if (!item) return;
+  const data = item.data || {};
+  const entry = item.entry;
   const rows = [];
-  const add = (label, value, isDate) => {
+  const add = (labelText, value, isDate) => {
     const text = formatValue(value);
-    if (text) rows.push([label, isDate ? formatTime(text) : text]);
+    if (text) rows.push([labelText, isDate ? formatTime(text) : text]);
   };
   add('Process ID', pick(data, ['pid']));
   const resolved = pick(data, ['resolvedAction', 'action']);
@@ -561,28 +753,29 @@ function renderDetails() {
   add('Exit code', pick(data, ['exitCode']));
   add('Worker message', pick(data, ['message', 'error']));
   add('Log file', pick(data, ['logFile']));
-  rows.forEach(([label, value]) => ui.details.append(el('dt', '', label), el('dd', '', value)));
+  rows.forEach(([labelText, value]) => ui.details.append(el('dt', '', labelText), el('dd', '', value)));
 }
 
 // "Running for 3m 12s · updated 2s ago · next refresh in 3s"
 function renderRefresh() {
   if (!ui.refresh) return;
-  if (!job) {
+  const item = viewJob();
+  if (!item) {
     ui.refresh.textContent = '';
     return;
   }
   const parts = [];
-  const started = Date.parse(job.entry.startedAt);
-  const ended = job.live ? Date.now() : Date.parse(job.entry.finishedAt || '');
+  const started = Date.parse(item.entry.startedAt);
+  const ended = item.live ? Date.now() : Date.parse(item.entry.finishedAt || '');
   if (!Number.isNaN(started)) {
-    parts.push(`${job.live ? 'Running for' : 'Ran for'} ${duration((Number.isNaN(ended) ? Date.now() : ended) - started)}`);
+    parts.push(`${item.live ? 'Running for' : 'Ran for'} ${duration((Number.isNaN(ended) ? Date.now() : ended) - started)}`);
   }
-  if (job.live) {
-    if (refreshing) {
+  if (item.live) {
+    if (item.refreshing) {
       parts.push('refreshing…');
     } else {
-      if (lastUpdateAt) parts.push(`updated ${Math.max(0, Math.round((Date.now() - lastUpdateAt) / 1000))}s ago`);
-      if (nextPollAt) parts.push(`next refresh in ${Math.max(0, Math.ceil((nextPollAt - Date.now()) / 1000))}s`);
+      if (item.lastUpdateAt) parts.push(`updated ${Math.max(0, Math.round((Date.now() - item.lastUpdateAt) / 1000))}s ago`);
+      if (item.nextPollAt) parts.push(`next refresh in ${Math.max(0, Math.ceil((item.nextPollAt - Date.now()) / 1000))}s`);
     }
   } else {
     parts.push('not refreshing');
@@ -590,20 +783,26 @@ function renderRefresh() {
   ui.refresh.textContent = parts.join(' · ');
 }
 
-function renderJob() {
+// Redraws the panel for the shown worker. Called with the job that changed: other workers' jobs do not touch it.
+function renderJob(changed) {
   host.refreshStart();
+  const job = viewJob();
+  if (changed && changed !== job) return;
   ui.jobPanel.hidden = !job;
-  if (!job) return;
+  if (!job) {
+    renderRefresh();
+    return;
+  }
   const entry = job.entry;
   const queueNote = entry.queueId ? ` · queue step ${entry.queueStep || '?'} of ${entry.queueTotal || '?'}` : '';
   ui.jobTitle.textContent = `${entry.actionName} (#${entry.actionNumber})`;
   ui.jobMeta.textContent = `Worker ${entry.workertag} · Job ${shortId(entry.jobId)}${queueNote} · ${job.live ? 'updates every 5 seconds' : 'stopped'}`;
   ui.jobStatus.replaceChildren(el('span', `ra-pill ra-pill-${job.status}`, job.status.replace(/_/g, ' ')));
   ui.cancelBtn.hidden = !(job.live && job.status !== 'cancelling');
-  ui.cancelBtn.disabled = cancelBusy;
+  ui.cancelBtn.disabled = job.cancelBusy;
   ui.checkBtn.hidden = job.live;
-  ui.checkBtn.disabled = checkBusy;
-  ui.checkBtn.textContent = checkBusy ? 'Checking…' : 'Run global check';
+  ui.checkBtn.disabled = job.checkBusy;
+  ui.checkBtn.textContent = job.checkBusy ? 'Checking…' : 'Run global check';
   if (job.lastError) setMessage(ui.jobMessage, job.lastError, true);
   else if (ui.jobMessage.classList.contains('is-error')) setMessage(ui.jobMessage, '');
 
@@ -611,11 +810,11 @@ function renderJob() {
   ui.log.textContent = lines.length ? lines.join('\n') : (job.data ? 'No log lines yet.' : 'Waiting for the first status from the worker…');
   ui.log.scrollTop = ui.log.scrollHeight;
   ui.raw.textContent = job.data ? JSON.stringify(job.data, null, 2).slice(0, 6000) : '';
-  renderDetails();
+  renderDetails(job);
   renderRefresh();
 }
 
 module.exports = {
   init, bind, applyDefinition, start, launch, resume, isActive, runningActionNumber,
-  showCheck, checkEntry, cancelActive, setFinishedHandler, LIVE_CHECK_ACTION
+  setView, showCheck, checkEntry, cancelActive, setFinishedHandler, LIVE_CHECK_ACTION
 };

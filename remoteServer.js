@@ -307,6 +307,12 @@ function register(ipcMain, dataDir) {
     return toResult(await authed(server, 'GET', `${jobRoute('/api/run-setup', jobId)}?tail=${lines}`), 'Could not read the action status');
   }));
 
+  // "After the action" step: the worker sorts INBOX_SPAM_COUNT.txt by spam count and returns the records.
+  ipcMain.handle('remote:sort-spam', safe(async ({ workertag }) => {
+    const server = await serverFor(workertag);
+    return toResult(await authed(server, 'POST', '/api/sort-spam', undefined, LONG_TIMEOUT_MS), 'The worker could not sort the spam counts');
+  }));
+
   ipcMain.handle('remote:setup-cancel', safe(async ({ workertag, jobId }) => {
     const server = await serverFor(workertag);
     return toResult(await authed(server, 'POST', `${jobRoute('/api/run-setup', jobId)}/cancel`), 'Could not cancel the action');

@@ -83,6 +83,11 @@
           <label for="raSetupLoops">Loop times</label>
           <input id="raSetupLoops" type="number" min="1" step="1" value="1">
         </div>
+        <div class="field" data-for="setup" hidden>
+          <label for="raSetupAfter">After the action finishes</label>
+          <select id="raSetupAfter"><option value="">Nothing</option></select>
+          <p id="raSetupAfterHint" class="ra-hint"></p>
+        </div>
       </div>
 
       <div class="field">
@@ -94,41 +99,15 @@
       <div id="raWarning" class="ra-warning" role="alert" hidden></div>
 
       <div class="panel-actions">
+        <button id="raAddToQueueBtn" class="button button-quiet" type="button" data-for="setup" title="Add this action to the action queue with the Loop times above" hidden>Add to queue</button>
         <button id="raStartBtn" class="button button-primary" type="button">Start subscription job</button>
       </div>
       <p id="raFormMessage" class="ra-message" role="status"></p>
     </section>
 
-    <!-- Action queue (custom actions only) -->
-    <section id="raQueuePanel" class="panel ra-panel" data-only="setup" aria-labelledby="raQueueTitle">
-      <div class="panel-heading">
-        <div>
-          <h2 id="raQueueTitle">Action queue</h2>
-          <p class="panel-hint">Run several actions one after another on the worker and sub lists chosen above. When an action finishes and its global check has anything in Not OK or Bad proxy, the queue pauses and asks what to do.</p>
-        </div>
-        <div class="ra-head-tools">
-          <span id="raQueueStatus"></span>
-          <button id="raQueueCancelBtn" class="button button-danger" type="button" hidden>Cancel queue</button>
-        </div>
-      </div>
-      <div class="ra-queue-add">
-        <div class="field">
-          <label for="raQueueAction">Action</label>
-          <select id="raQueueAction"></select>
-        </div>
-        <div class="field">
-          <label for="raQueueLoops">Loop times</label>
-          <input id="raQueueLoops" type="number" min="1" step="1" value="1">
-        </div>
-        <button id="raQueueAddBtn" class="button button-quiet" type="button">Add to queue</button>
-      </div>
-      <div class="ra-table-wrap"><table class="ra-table" id="raQueueTable"></table></div>
-      <div class="panel-actions">
-        <button id="raQueueClearBtn" class="button button-quiet" type="button">Clear queue</button>
-        <button id="raQueueStartBtn" class="button button-primary" type="button">Start queue</button>
-      </div>
-      <p id="raQueueMessage" class="ra-message" role="status"></p>
-    </section>
+    <!-- Action queues (custom actions only): one section per worker tag, built by remoteQueue.js when the first
+         action is added for that worker -->
+    <div id="raQueueSections" class="ra-queue-sections" data-only="setup"></div>
 
     <!-- Newsletter subscription job -->
     <section id="raJobPanel" class="panel ra-panel" data-only="newsletters" hidden>
@@ -164,14 +143,6 @@
       <details class="ra-details"><summary>Raw status from the worker</summary><pre id="raSetupRaw" class="ra-console"></pre></details>
     </section>
 
-    <!-- Queue decision: shown while the queue is paused -->
-    <section id="raQueueDecision" class="panel ra-panel ra-decision" data-only="setup" role="alert" hidden>
-      <div class="panel-heading">
-        <div><h2 id="raQueueDecisionTitle">Queue paused</h2><p id="raQueueDecisionBody" class="panel-hint"></p></div>
-      </div>
-      <div id="raQueueDecisionButtons" class="ra-decision-buttons"></div>
-    </section>
-
     <!-- Global check result -->
     <section id="raCheckPanel" class="panel ra-panel" data-only="setup" hidden>
       <div class="panel-heading">
@@ -179,6 +150,23 @@
       </div>
       <p id="raCheckSummary" class="ra-hint"></p>
       <div id="raCheckSections" class="ra-check-sections"></div>
+    </section>
+
+    <!-- Result of the "after the action" step (for example Sort spam count) -->
+    <section id="raExtrasPanel" class="panel ra-panel" data-only="setup" hidden>
+      <div class="panel-heading">
+        <div><h2 id="raExtrasTitle">After the action</h2><p id="raExtrasMeta" class="panel-hint"></p></div>
+        <div class="ra-head-tools">
+          <label id="raExtrasTopWrap" class="ra-notify" title="Copy raw text and Live check use only this many emails from the top of the list">Select <select id="raExtrasTop"></select></label>
+          <button id="raExtrasCopyBtn" class="button button-quiet" type="button">Copy raw text</button>
+          <button id="raExtrasLiveBtn" class="button button-quiet" type="button">Live check</button>
+          <button id="raExtrasRunBtn" class="button button-quiet" type="button">Run again</button>
+        </div>
+      </div>
+      <p id="raExtrasMessage" class="ra-message" role="status"></p>
+      <p id="raExtrasSummary" class="ra-hint"></p>
+      <p id="raExtrasSelection" class="ra-hint"></p>
+      <div class="ra-table-wrap ra-results"><table class="ra-table" id="raExtrasTable"></table></div>
     </section>
 
     <section class="panel ra-panel">
