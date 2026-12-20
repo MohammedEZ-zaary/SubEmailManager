@@ -9,10 +9,16 @@
 const fs = require('fs');
 const { fileURLToPath } = require('url');
 const { ipcRenderer } = require('electron');
+const remoteSetupAction = require('./remoteSetupAction');
+const actionLog = require('./remoteActionLog');
+const remoteQueue = require('./remoteQueue');
+const afterActions = require('./afterActions');
 
 const POLL_MS = 5000;
 const MAX_RESULT_ROWS = 300;
 const STORAGE_KEY = 'remoteActiveJob';
+const NOTIFY_KEY = 'remoteNotify';
+const BUILTIN_ID = 'newsletters'; // the built-in action; custom actions come from remoteActionsData.json
 const TERMINAL = new Set(['completed', 'cancelled', 'failed', 'interrupted']);
 
 let ctx = {
@@ -30,6 +36,8 @@ let pollToken = 0;
 let historyToken = 0;
 let startBusy = false;
 let cancelBusy = false;
+let actions = [];                    // custom actions the user added: { id, number, name }
+let selectedActionId = BUILTIN_ID;
 const ui = {};
 
 function el(tag, className, text) {
@@ -68,11 +76,16 @@ function bind() {
     cancelBtn: 'raCancelBtn', formMessage: 'raFormMessage', jobPanel: 'raJobPanel', jobMeta: 'raJobMeta',
     jobStatus: 'raJobStatus', progressBar: 'raProgressBar', progressText: 'raProgressText',
     jobMessage: 'raJobMessage', emailTable: 'raEmailTable', resultTable: 'raResultTable',
-    historyBtn: 'raHistoryBtn', historyMessage: 'raHistoryMessage', history: 'raHistory'
+    historyBtn: 'raHistoryBtn', historyMessage: 'raHistoryMessage', history: 'raHistory',
+    addToQueueBtn: 'raAddToQueueBtn', notifyToggle: 'raNotifyToggle', notifyTest: 'raNotifyTestBtn', addActionBtn: 'raAddActionBtn',
+    actionCards: 'raActionCards', addForm: 'raAddActionForm', addNumber: 'raNewActionNumber', addName: 'raNewActionName',
+    addSave: 'raAddActionSave', addCancel: 'raAddActionCancel', addMessage: 'raAddActionMessage',
+    formTitle: 'raFormTitle', formHint: 'raFormHint', actionLog: 'raLog', after: 'raSetupAfter', afterHint: 'raSetupAfterHint'
   };
   Object.entries(ids).forEach(([key, id]) => { ui[key] = document.getElementById(id); });
 
   ui.worker.addEventListener('change', () => {
+    remoteSetupAction.setView(ui.worker.value);
     renderWorkerHint();
     renderWarning();
     loadHistory();
@@ -85,9 +98,247 @@ function bind() {
     renderWarning();
   });
   ui.groupSize.addEventListener('input', renderWarning);
-  ui.startBtn.addEventListener('click', startJob);
+  ui.startBtn.addEventListener('click', onStart);
+  ui.addToQueueBtn.addEventListener('click', () => {
+    const definition = selectedDefinition();
+    const result = remoteQueue.addAction(definition, Number(document.getElementById('raSetupLoops').value), ui.worker.value);
+    setMessage(ui.formMessage, result.message, !result.ok);
+  });
+  Object.entries(afterActions.STEPS).forEach(([id, step]) => {
+    const option = el('option', '', step.label);
+    option.value = id;
+    ui.after.append(option);
+  });
+  ui.after.addEventListener('change', saveAfterStep);
   ui.cancelBtn.addEventListener('click', cancelJob);
   ui.historyBtn.addEventListener('click', loadHistory);
+
+  try { ui.notifyToggle.checked = localStorage.getItem(NOTIFY_KEY) !== '0'; } catch (error) { /* keep the default */ }
+  ui.notifyToggle.addEventListener('change', () => {
+    try { localStorage.setItem(NOTIFY_KEY, ui.notifyToggle.checked ? '1' : '0'); } catch (error) { /* ignore */ }
+  });
+  ui.notifyTest.addEventListener('click', () => {
+    notifyDesktop('Email Sub Manager', 'Notifications work. You will see one like this when an action finishes.', true);
+  });
+  ui.addActionBtn.addEventListener('click', () => {
+    ui.addForm.hidden = !ui.addForm.hidden;
+    setMessage(ui.addMessage, '');
+    if (!ui.addForm.hidden) ui.addNumber.focus();
+  });
+  ui.addCancel.addEventListener('click', () => { ui.addForm.hidden = true; });
+  ui.addSave.addEventListener('click', saveNewAction);
+}
+
+// ---------- desktop notification ----------
+
+// Windows shows it even while the app is in the background (the main process also flashes the taskbar button).
+function notifyDesktop(title, body, force) {
+  if (!force && ui.notifyToggle && !ui.notifyToggle.checked) return;
+  ipcRenderer.invoke('app:notify', { title, body }).catch(() => {});
+}
+
+// ---------- actions (cards, add, remove) ----------
+
+const selectedDefinition = () => actions.find((action) => action.id === selectedActionId) || null;
+
+async function loadStore() {
+  const reply = await ipcRenderer.invoke('remote:actions-get');
+  if (reply.ok) {
+    actions = (reply.actions || []).filter((item) => item && item.id && Number.isSafeInteger(Number(item.number)) && item.name);
+    actionLog.setEntries(reply.log);
+  }
+  if (selectedActionId !== BUILTIN_ID && !selectedDefinition()) selectedActionId = BUILTIN_ID;
+  renderActionCards();
+  applyKind();
+  renderActionLog();
+}
+
+function renderActionCards() {
+  ui.actionCards.replaceChildren();
+  const cards = [
+    { id: BUILTIN_ID, name: 'Newsletter subscription', text: 'Subscribe the emails of your sub lists to newsletters on a worker.', builtin: true },
+    ...actions.map((action) => ({ id: action.id, name: action.name, text: `Action number ${action.number}. Runs on a worker, then checks the result files.` }))
+  ];
+  cards.forEach((card) => {
+    const box = el('div', `ra-action-card${card.id === selectedActionId ? ' is-selected' : ''}`);
+    box.setAttribute('role', 'tab');
+    box.setAttribute('aria-selected', String(card.id === selectedActionId));
+    const pick = el('button', 'ra-action-pick');
+    pick.type = 'button';
+    pick.append(el('strong', '', card.name), el('span', '', card.text));
+    pick.addEventListener('click', () => selectAction(card.id));
+    box.append(pick);
+    if (!card.builtin) {
+      const remove = el('button', 'ra-action-remove', '×');
+      remove.type = 'button';
+      remove.title = 'Remove this action';
+      remove.setAttribute('aria-label', `Remove ${card.name}`);
+      remove.addEventListener('click', () => removeAction(card.id));
+      box.append(remove);
+    }
+    box.dataset.actionId = card.id;
+    ui.actionCards.append(box);
+  });
+  markRunningCards();
+  remoteQueue.refresh();
+}
+
+// A small "running" tag on the card whose action is running now (the job panels only show the selected action).
+function markRunningCards() {
+  if (!ui.actionCards) return;
+  const runningNumber = remoteSetupAction.runningActionNumber();
+  ui.actionCards.querySelectorAll('.ra-action-card').forEach((box) => {
+    const id = box.dataset.actionId;
+    const definition = actions.find((action) => action.id === id);
+    const live = id === BUILTIN_ID
+      ? isLive()
+      : Boolean(definition && runningNumber !== null && Number(definition.number) === runningNumber);
+    const badge = box.querySelector('.ra-card-live');
+    if (live && !badge) {
+      const pick = box.querySelector('.ra-action-pick');
+      if (pick) pick.append(el('span', 'ra-pill ra-pill-running ra-card-live', 'running'));
+    } else if (!live && badge) {
+      badge.remove();
+    }
+  });
+}
+
+// The page shows only the panels of the kind of action that is selected (data-only="newsletters" | "setup").
+function setPageKind(kind) {
+  const page = ctx.container.querySelector('#remoteActionsPage');
+  if (page) page.dataset.kind = kind;
+}
+
+function selectAction(id) {
+  selectedActionId = id;
+  renderActionCards();
+  applyKind();
+  setMessage(ui.formMessage, '');
+}
+
+// Shows the fields of the selected action and hides the others.
+function applyKind() {
+  const definition = selectedDefinition();
+  const kind = definition ? 'setup' : 'newsletters';
+  setPageKind(kind);
+  ctx.container.querySelectorAll('[data-for]').forEach((node) => { node.hidden = node.dataset.for !== kind; });
+  ui.formTitle.textContent = definition ? definition.name : 'Newsletter subscription';
+  ui.formHint.textContent = definition
+    ? `Sends the selected sub lists to the worker's mail file, runs action ${definition.number}, then checks BadProxy, NotOk and OK against those sub lists.`
+    : 'Choose the worker, the sub lists and how many newsletters each email subscribes to.';
+  ui.startBtn.textContent = definition ? 'Start action' : 'Start subscription job';
+  remoteSetupAction.applyDefinition(definition);
+  renderAfterStep(definition);
+  refreshStart();
+}
+
+// ---------- "after the action" step of the selected custom action ----------
+
+function renderAfterStep(definition) {
+  if (!ui.after) return;
+  ui.after.value = definition && afterActions.STEPS[definition.after] ? definition.after : '';
+  const step = afterActions.STEPS[ui.after.value];
+  ui.afterHint.textContent = step ? step.hint : 'Optional. Choose an extra step to run once this action has finished and its global check is done.';
+}
+
+async function saveAfterStep() {
+  const definition = selectedDefinition();
+  if (!definition) return;
+  const value = ui.after.value;
+  const reply = await ipcRenderer.invoke('remote:actions-save', {
+    actions: actions.map((action) => (action.id === definition.id ? { ...action, after: value } : action))
+  });
+  if (!reply.ok) {
+    setMessage(ui.formMessage, reply.error || 'Could not save the choice.', true);
+    renderAfterStep(definition);
+    return;
+  }
+  actions = reply.actions;
+  const updated = selectedDefinition();
+  remoteSetupAction.applyDefinition(updated);
+  renderAfterStep(updated);
+  const step = afterActions.STEPS[value];
+  setMessage(ui.formMessage, step ? `After "${definition.name}" finishes, the worker will run: ${step.label}.` : `Nothing runs after "${definition.name}" now.`);
+}
+
+async function saveNewAction() {
+  try {
+    const number = Number(ui.addNumber.value);
+    const name = ui.addName.value.trim();
+    if (!Number.isSafeInteger(number) || number < 1) throw new Error('The action number must be a whole number of 1 or more.');
+    if (!name) throw new Error('Enter the action name.');
+    if (actions.some((action) => action.number === number)) throw new Error(`Action number ${number} is already in the list.`);
+    const reply = await ipcRenderer.invoke('remote:actions-save', { actions: [...actions, { id: '', number, name }] });
+    if (!reply.ok) throw new Error(reply.error || 'Could not save the action.');
+    actions = reply.actions;
+    ui.addNumber.value = '';
+    ui.addName.value = '';
+    ui.addForm.hidden = true;
+    setMessage(ui.addMessage, '');
+    const added = actions.find((action) => action.number === number);
+    selectAction(added ? added.id : BUILTIN_ID);
+    setMessage(ui.formMessage, `Added the action "${name}".`);
+  } catch (error) {
+    setMessage(ui.addMessage, error.message, true);
+  }
+}
+
+async function removeAction(id) {
+  const action = actions.find((item) => item.id === id);
+  if (!action) return;
+  const confirmed = await ctx.confirm({
+    title: `Remove "${action.name}"?`,
+    message: 'The action is removed from the list. Its entries in the action log are kept.',
+    confirmLabel: 'Remove',
+    kind: 'danger',
+    danger: true
+  });
+  if (!confirmed) return;
+  const reply = await ipcRenderer.invoke('remote:actions-save', { actions: actions.filter((item) => item.id !== id) });
+  if (!reply.ok) {
+    setMessage(ui.formMessage, reply.error || 'Could not remove the action.', true);
+    return;
+  }
+  actions = reply.actions;
+  if (selectedActionId === id) selectedActionId = BUILTIN_ID;
+  renderActionCards();
+  applyKind();
+}
+
+// ---------- action log ----------
+
+function renderActionLog() {
+  actionLog.render(ui.actionLog, { onOpen: openLogEntry, onDelete: deleteLogEntry });
+}
+
+function openLogEntry(entry) {
+  if (entry.kind === 'setup') {
+    // Show the custom action page: the action's own card when it is still in the list.
+    const match = actions.find((action) => Number(action.number) === Number(entry.actionNumber));
+    if (match && match.id !== selectedActionId) selectAction(match.id);
+    else if (!selectedDefinition()) setPageKind('setup');
+    remoteSetupAction.showCheck(entry);
+    return;
+  }
+  if (selectedDefinition()) selectAction(BUILTIN_ID);
+  if (!servers.some((server) => server.workertag === entry.workertag)) {
+    ctx.setStatus(`The worker "${entry.workertag}" is not saved any more, so its job cannot be opened.`, true);
+    return;
+  }
+  viewSavedJob(entry.workertag, entry.jobId);
+}
+
+async function deleteLogEntry(entry) {
+  const confirmed = await ctx.confirm({
+    title: 'Delete this log entry?',
+    message: 'Only the entry in this app is deleted. Nothing changes on the worker.',
+    confirmLabel: 'Delete',
+    kind: 'danger',
+    danger: true
+  });
+  if (!confirmed) return;
+  await actionLog.remove(entry.id);
+  renderActionLog();
 }
 
 // ---------- workers ----------
@@ -110,6 +361,7 @@ async function loadServers() {
     if (servers.some((server) => server.workertag === previous)) ui.worker.value = previous;
   }
   ui.worker.disabled = servers.length === 0;
+  remoteSetupAction.setView(ui.worker.value);
   renderWorkerHint(reply.ok ? '' : reply.error);
 }
 
@@ -136,6 +388,56 @@ function renderWorkerHint(errorText) {
 
 // ---------- sub lists ----------
 
+// Draws the sub list rows grouped by tag (lists with the same tag together, "no tag" last). Each group has a
+// header with the tag, its number of lists and emails, and a button to tick or clear the whole group.
+// makeRow(list) returns the <label> row of one list (its checkbox is the row's <input>).
+function appendListsByTag(box, lists, makeRow) {
+  const groups = new Map();
+  lists.forEach((list) => {
+    const name = String(list.tag || '').trim();
+    const key = name.toLowerCase();
+    if (!groups.has(key)) groups.set(key, { tag: name, lists: [] });
+    groups.get(key).lists.push(list);
+  });
+  const ordered = [...groups.values()].sort((a, b) => {
+    if (!a.tag) return 1;
+    if (!b.tag) return -1;
+    return a.tag.localeCompare(b.tag, undefined, { numeric: true, sensitivity: 'base' });
+  });
+  ordered.forEach((group) => {
+    const emailCount = group.lists.reduce((sum, list) => sum + list.emails.length, 0);
+    const head = el('div', 'ra-group-head');
+    const pill = el('span', 'ra-tag', group.tag || 'no tag');
+    if (!group.tag) pill.classList.add('is-empty');
+    const info = el('span', 'ra-group-info', `${group.lists.length} list${group.lists.length === 1 ? '' : 's'} · ${emailCount} email${emailCount === 1 ? '' : 's'}`);
+    const toggle = el('button', 'ra-link ra-group-toggle');
+    toggle.type = 'button';
+    head.append(pill, info, toggle);
+    box.append(head);
+
+    const rows = group.lists.map(makeRow);
+    const boxes = rows.map((row) => row.querySelector('input'));
+    const usable = () => boxes.filter((input) => !input.disabled);
+    const sync = () => {
+      const all = usable().length > 0 && usable().every((input) => input.checked);
+      toggle.textContent = all ? 'Clear' : 'Select all';
+      toggle.disabled = usable().length === 0;
+    };
+    boxes.forEach((input) => input.addEventListener('change', sync));
+    toggle.addEventListener('click', () => {
+      const target = !(usable().length > 0 && usable().every((input) => input.checked));
+      usable().forEach((input) => {
+        if (input.checked === target) return;
+        input.checked = target;
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      sync();
+    });
+    sync();
+    rows.forEach((row) => box.append(row));
+  });
+}
+
 function renderLists() {
   const lists = ctx.getLists();
   selectedListIds = new Set([...selectedListIds].filter((id) => lists.some((list) => list.id === id)));
@@ -144,18 +446,16 @@ function renderLists() {
     ui.lists.append(el('p', 'ra-empty', 'No sub lists yet. Create one in the Main section.'));
     return;
   }
-  lists.forEach((list) => {
+  appendListsByTag(ui.lists, lists, (list) => {
     const row = el('label', 'ra-list-row');
     const box = document.createElement('input');
     box.type = 'checkbox';
     box.value = list.id;
     box.checked = selectedListIds.has(list.id);
     const name = el('span', 'ra-list-name', list.name || 'Untitled list');
-    const tag = el('span', 'ra-tag', list.tag ? list.tag : 'no tag');
-    if (!list.tag) tag.classList.add('is-empty');
     const count = el('span', 'ra-list-count', `${list.emails.length} email${list.emails.length === 1 ? '' : 's'}`);
-    row.append(box, name, tag, count);
-    ui.lists.append(row);
+    row.append(box, name, count);
+    return row;
   });
 }
 
@@ -163,17 +463,32 @@ function selectedLists() {
   return ctx.getLists().filter((list) => selectedListIds.has(list.id));
 }
 
-function collectEmails(lists) {
+// One record per unique email (case-insensitive), in list order.
+function collectRecords(lists) {
   const seen = new Set();
-  const emails = [];
+  const records = [];
   lists.forEach((list) => list.emails.forEach((record) => {
     const email = String(record && record.email || '').trim();
     const key = email.toLowerCase();
     if (!email || /[\r\n]/.test(email) || seen.has(key)) return;
     seen.add(key);
-    emails.push(email);
+    records.push(record);
   }));
-  return emails;
+  return records;
+}
+
+const collectEmails = (lists) => collectRecords(lists).map((record) => String(record.email).trim());
+
+// Asks before starting when a selected sub list has a different tag than the worker. True = go on.
+async function confirmMismatch(lists, workertag) {
+  const wrong = tagMismatches(lists, workertag);
+  if (wrong.length === 0) return true;
+  return ctx.confirm({
+    title: 'Different tag',
+    message: `${wrong.map((list) => mismatchText(list, workertag)).join(' ')} Start anyway?`,
+    confirmLabel: 'Start anyway',
+    kind: 'danger'
+  });
 }
 
 function tagMismatches(lists, workertag) {
@@ -228,6 +543,36 @@ function readOptionalPositiveInteger(input, label) {
   return readPositiveInteger(input, label);
 }
 
+function refreshStart() {
+  if (!ui.startBtn) return;
+  ui.startBtn.disabled = startBusy
+    || (selectedDefinition() ? (remoteSetupAction.isActive(ui.worker.value) || remoteQueue.isActive(ui.worker.value)) : isLive());
+  markRunningCards();
+}
+
+async function onStart() {
+  if (selectedDefinition()) await startSetup();
+  else await startJob();
+}
+
+// Custom action: the form fields live in remoteSetupAction.js; the common choices are checked here.
+async function startSetup() {
+  const workertag = ui.worker.value;
+  if (remoteSetupAction.isActive(workertag) || remoteQueue.isActive(workertag)) return;
+  setMessage(ui.formMessage, '');
+  try {
+    if (!workertag) throw new Error('Choose a worker tag. Add one in Settings > Remote Server Settings if the list is empty.');
+    const lists = selectedLists();
+    if (lists.length === 0) throw new Error('Tick at least one sub list.');
+    const records = collectRecords(lists);
+    if (records.length === 0) throw new Error('The selected sub lists have no email addresses.');
+    if (!(await confirmMismatch(lists, workertag))) return;
+    await remoteSetupAction.start({ workertag, lists, records });
+  } catch (error) {
+    setMessage(ui.formMessage, error.message, true);
+  }
+}
+
 async function startJob() {
   if (startBusy || isLive()) return;
   setMessage(ui.formMessage, '');
@@ -242,16 +587,7 @@ async function startJob() {
     const concurrency = readPositiveInteger(ui.concurrency, 'Concurrency');
     const emailsPerNewsletterGroup = readOptionalPositiveInteger(ui.groupSize, 'Emails per newsletter group');
 
-    const wrong = tagMismatches(lists, workertag);
-    if (wrong.length > 0) {
-      const proceed = await ctx.confirm({
-        title: 'Different tag',
-        message: `${wrong.map((list) => mismatchText(list, workertag)).join(' ')} Start the job anyway?`,
-        confirmLabel: 'Start anyway',
-        kind: 'danger'
-      });
-      if (!proceed) return;
-    }
+    if (!(await confirmMismatch(lists, workertag))) return;
 
     startBusy = true;
     ui.startBtn.disabled = true;
@@ -264,7 +600,10 @@ async function startJob() {
       concurrency
     });
     if (reply.ok && reply.data && reply.data.jobId) {
-      attachJob(workertag, reply.data.jobId, { status: reply.data.status || 'queued' });
+      attachJob(workertag, reply.data.jobId, { status: reply.data.status || 'queued' }, {
+        lists: lists.map((list) => ({ id: list.id, name: list.name, tag: list.tag })),
+        emailCount: emails.length
+      });
       setMessage(ui.formMessage, `Job started for ${emails.length} email${emails.length === 1 ? '' : 's'}.`);
     } else if (reply.status === 409 && reply.data && reply.data.jobId) {
       attachJob(workertag, reply.data.jobId, null);
@@ -314,8 +653,8 @@ function storeJob() {
   } catch (error) { /* storage is only a convenience */ }
 }
 
-function attachJob(workertag, jobId, snapshot) {
-  job = { workertag, jobId, snapshot, live: true, lastError: '' };
+function attachJob(workertag, jobId, snapshot, meta) {
+  job = { workertag, jobId, snapshot, live: true, lastError: '', meta: meta || null };
   storeJob();
   renderJob();
   startPolling();
@@ -364,7 +703,39 @@ function finishJob(finished) {
   storeJob();
   renderJob();
   ctx.setStatus(`Newsletter job ${finished.snapshot.status} on ${finished.workertag}.`, finished.snapshot.status === 'failed');
+  logNewsletterJob(finished);
   loadHistory();
+}
+
+// Saves the finished newsletter job in the action log and shows the desktop notification.
+function logNewsletterJob(finished) {
+  const snapshot = finished.snapshot || {};
+  const records = Array.isArray(snapshot.emailRecords) ? snapshot.emailRecords : [];
+  const countOf = (key, field) => (snapshot.result && Array.isArray(snapshot.result[key])
+    ? snapshot.result[key].length
+    : records.reduce((sum, record) => sum + (Number(record[field]) || 0), 0));
+  const counts = {
+    success: countOf('success', 'successCount'),
+    failed: countOf('failed', 'failedCount'),
+    cancelled: countOf('cancelled', 'cancelledCount')
+  };
+  const meta = finished.meta || {};
+  const now = new Date().toISOString();
+  actionLog.upsert({
+    id: `newsletters-${finished.workertag}-${finished.jobId}`,
+    kind: 'newsletters',
+    actionName: 'Newsletter subscription',
+    workertag: finished.workertag,
+    jobId: finished.jobId,
+    status: snapshot.status,
+    startedAt: snapshot.createdAt || now,
+    finishedAt: snapshot.updatedAt || now,
+    lists: meta.lists || [],
+    emailCount: meta.emailCount || records.length,
+    counts
+  }).then(renderActionLog).catch(() => {});
+  notifyDesktop(`Newsletter job ${snapshot.status}`,
+    `Worker ${finished.workertag} · Success ${counts.success} · Failed ${counts.failed} · Cancelled ${counts.cancelled}`);
 }
 
 function resumeStoredJob() {
@@ -413,7 +784,7 @@ function fillTable(table, headers, rows, emptyText) {
 }
 
 function renderJob() {
-  ui.startBtn.disabled = startBusy || isLive();
+  refreshStart();
   ui.jobPanel.hidden = !job;
   const waiting = job && job.snapshot && ['queued', 'running'].includes(job.snapshot.status);
   ui.cancelBtn.hidden = !(isLive() && (waiting || !job.snapshot));
@@ -519,6 +890,38 @@ async function viewSavedJob(workertag, jobId) {
 
 function init(options) {
   ctx = { ...ctx, ...options };
+  remoteSetupAction.init({
+    confirm: (dialog) => ctx.confirm(dialog),
+    setStatus: (message, isError) => ctx.setStatus(message, isError),
+    notify: (title, body, force) => notifyDesktop(title, body, force),
+    setFormMessage: (text, isError) => setMessage(ui.formMessage, text, isError),
+    refreshStart: () => refreshStart(),
+    getListsByIds: (ids) => ctx.getLists().filter((list) => ids.includes(list.id)),
+    logChanged: () => renderActionLog(),
+    getActions: () => actions,
+    queueActive: (tag) => remoteQueue.isActive(tag),
+    log: actionLog
+  });
+  remoteQueue.init({
+    confirm: (dialog) => ctx.confirm(dialog),
+    setStatus: (message, isError) => ctx.setStatus(message, isError),
+    notify: (title, body, force) => notifyDesktop(title, body, force),
+    getLists: () => ctx.getLists(),
+    getSelectedLists: () => selectedLists(),
+    collectRecords: (lists) => collectRecords(lists),
+    getListsByIds: (ids) => ctx.getLists().filter((list) => ids.includes(list.id)),
+    confirmMismatch: (lists, workertag) => confirmMismatch(lists, workertag),
+    refreshStart: () => refreshStart(),
+    showCheck: (entry, options) => remoteSetupAction.showCheck(entry, options),
+    viewWorker: (tag) => {
+      if (!servers.some((server) => server.workertag === tag)) return;
+      ui.worker.value = tag;
+      ui.worker.dispatchEvent(new Event('change'));
+    },
+    isViewing: (tag) => Boolean(ui.worker) && ui.worker.value === tag,
+    logEntries: () => actionLog.all(),
+    log: actionLog
+  });
 }
 
 // Called every time the Remote Actions tab is opened.
@@ -528,6 +931,8 @@ async function show() {
     try {
       loadPage();
       bind();
+      remoteSetupAction.bind();
+      remoteQueue.bind();
       mounted = true;
     } catch (error) {
       ctx.container.textContent = `Remote Actions could not be loaded: ${error.message}`;
@@ -535,10 +940,16 @@ async function show() {
     }
   }
   await loadServers();
+  if (firstTime) await loadStore();
   renderLists();
+  remoteQueue.refresh();
   renderWarning();
   renderJob();
-  if (firstTime) resumeStoredJob();
+  if (firstTime) {
+    resumeStoredJob();
+    await remoteQueue.resume();
+    remoteSetupAction.resume();
+  }
   loadHistory();
 }
 
