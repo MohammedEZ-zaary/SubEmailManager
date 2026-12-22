@@ -80,7 +80,8 @@ function bind() {
     addToQueueBtn: 'raAddToQueueBtn', notifyToggle: 'raNotifyToggle', notifyTest: 'raNotifyTestBtn', addActionBtn: 'raAddActionBtn',
     actionCards: 'raActionCards', addForm: 'raAddActionForm', addNumber: 'raNewActionNumber', addName: 'raNewActionName',
     addSave: 'raAddActionSave', addCancel: 'raAddActionCancel', addMessage: 'raAddActionMessage',
-    formTitle: 'raFormTitle', formHint: 'raFormHint', actionLog: 'raLog', after: 'raSetupAfter', afterHint: 'raSetupAfterHint'
+    formTitle: 'raFormTitle', formHint: 'raFormHint', actionLog: 'raLog', after: 'raSetupAfter', afterHint: 'raSetupAfterHint', workerTabs: 'raWorkerTabs', live: 'raLive',
+    layout: 'raLayout', logToggle: 'raLogToggle', logBody: 'raLogBody', logCount: 'raLogCount'
   };
   Object.entries(ids).forEach(([key, id]) => { ui[key] = document.getElementById(id); });
 
@@ -89,6 +90,8 @@ function bind() {
     renderWorkerHint();
     renderWarning();
     loadHistory();
+    remoteQueue.refresh();
+    renderWorkerTabs();
   });
   ui.lists.addEventListener('change', (event) => {
     const box = event.target;
@@ -98,6 +101,11 @@ function bind() {
     renderWarning();
   });
   ui.groupSize.addEventListener('input', renderWarning);
+  // The tabs also follow jobs that change on their own (a step finishing, a queue pausing).
+  setInterval(() => { if (ui.workerTabs && ui.workerTabs.offsetParent !== null) { renderWorkerTabs(); fitLayout(); } }, 2000);
+  ui.logToggle.addEventListener('click', toggleActionLog);
+  trackScrollArea();
+  window.addEventListener('resize', fitLayout);
   ui.startBtn.addEventListener('click', onStart);
   ui.addToQueueBtn.addEventListener('click', () => {
     const definition = selectedDefinition();
@@ -146,6 +154,7 @@ async function loadStore() {
   if (reply.ok) {
     actions = (reply.actions || []).filter((item) => item && item.id && Number.isSafeInteger(Number(item.number)) && item.name);
     actionLog.setEntries(reply.log);
+    remoteQueue.setTemplates(reply.templates);
   }
   if (selectedActionId !== BUILTIN_ID && !selectedDefinition()) selectedActionId = BUILTIN_ID;
   renderActionCards();
@@ -309,6 +318,63 @@ async function removeAction(id) {
 
 function renderActionLog() {
   actionLog.render(ui.actionLog, { onOpen: openLogEntry, onDelete: deleteLogEntry });
+  const count = ui.actionLog.querySelectorAll('tbody tr').length;
+  ui.logCount.textContent = count ? `(${count} saved)` : '';
+}
+
+// The action log stays closed until the user asks for it.
+function toggleActionLog() {
+  const open = ui.logBody.hidden;
+  ui.logBody.hidden = !open;
+  ui.logToggle.textContent = open ? 'Hide action log' : 'Show action log';
+  ui.logToggle.setAttribute('aria-expanded', String(open));
+  if (open) ui.logBody.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+// Marks the scroll area under the mouse (.ra-scroll-active), so the user sees which area the wheel will scroll.
+// It is the innermost area that really has something to scroll: a long list inside a column wins over the column.
+const SCROLL_AREAS = '.ra-col-setup, .ra-col-body, .ra-lists, .ra-console, .ra-raw, .ra-table-wrap';
+
+function trackScrollArea() {
+  const page = document.getElementById('remoteActionsPage');
+  if (!page) return;
+  let active = null;
+  let pending = null;
+  const mark = (area) => {
+    if (area === active) return;
+    if (active) active.classList.remove('ra-scroll-active');
+    active = area;
+    if (active) active.classList.add('ra-scroll-active');
+  };
+  const find = (target) => {
+    for (let node = target instanceof Element ? target : null; node && node !== page.parentElement; node = node.parentElement) {
+      if (node.matches(SCROLL_AREAS) && (node.scrollHeight > node.clientHeight + 1 || node.scrollWidth > node.clientWidth + 1)) return node;
+    }
+    return null;
+  };
+  page.addEventListener('mousemove', (event) => {
+    pending = event.target;
+    if (pending === null || page.dataset.scrollFrame) return;
+    page.dataset.scrollFrame = '1';
+    requestAnimationFrame(() => {
+      delete page.dataset.scrollFrame;
+      mark(find(pending));
+    });
+  });
+  page.addEventListener('mouseleave', () => mark(null));
+  // A scroll area can start or stop scrolling while the mouse rests on it (content grows), so look again then.
+  page.addEventListener('wheel', (event) => mark(find(event.target)), { passive: true });
+}
+
+// Wide windows: the two columns get the height left on the screen and scroll on their own, so scrolling one
+// does not move the page or the other column. Narrow windows keep the normal single column.
+function fitLayout() {
+  if (!ui.layout || ui.layout.offsetParent === null) return;
+  if (window.innerWidth <= 1100) { ui.layout.style.removeProperty('--ra-h'); return; }
+  let top = ui.layout.getBoundingClientRect().top;
+  for (let parent = ui.layout.parentElement; parent; parent = parent.parentElement) top += parent.scrollTop;
+  const height = Math.max(420, window.innerHeight - top - 76); // 76 = the action log bar under the columns
+  ui.layout.style.setProperty('--ra-h', `${Math.round(height)}px`);
 }
 
 function openLogEntry(entry) {
@@ -363,6 +429,49 @@ async function loadServers() {
   ui.worker.disabled = servers.length === 0;
   remoteSetupAction.setView(ui.worker.value);
   renderWorkerHint(reply.ok ? '' : reply.error);
+  renderWorkerTabs();
+}
+
+// ---------- worker tabs ----------
+// One tab per worker, with a color of its own (the panels of the right column use it) and its state: idle,
+// queued, running, or "Decision needed" when its queue is paused. Clicking a tab shows that worker.
+
+function workerColor(tag) {
+  let hash = 0;
+  String(tag).split('').forEach((char) => { hash = (hash * 31 + char.charCodeAt(0)) % 360; });
+  return `hsl(${hash} 62% 48%)`;
+}
+
+let tabsSignature = '';
+
+function renderWorkerTabs() {
+  if (!ui.workerTabs) return;
+  const current = ui.worker.value;
+  if (ui.live) ui.live.style.setProperty('--worker-color', workerColor(current));
+  const tabs = servers.map((server) => ({ tag: server.workertag, info: remoteQueue.tabInfo(server.workertag) }));
+  const signature = JSON.stringify([current, tabs.map((tab) => [tab.tag, tab.info.text, tab.info.kind])]);
+  if (signature === tabsSignature) return;
+  tabsSignature = signature;
+  ui.workerTabs.replaceChildren();
+  if (tabs.length === 0) {
+    ui.workerTabs.append(el('p', 'ra-hint', 'No workers saved. Add one in Settings > Remote Server Settings.'));
+    return;
+  }
+  tabs.forEach(({ tag, info }) => {
+    const button = el('button', `ra-wtab${info.kind === 'running' ? ' is-running' : ''}${info.kind === 'waiting' ? ' needs-decision' : ''}`);
+    button.type = 'button';
+    button.setAttribute('role', 'tab');
+    button.setAttribute('aria-selected', String(tag === current));
+    button.style.setProperty('--wcolor', workerColor(tag));
+    button.title = `Show ${tag}: its queue, job and global check`;
+    button.append(el('span', 'ra-wdot'), el('span', '', tag), el('span', 'ra-wstate', info.text));
+    button.addEventListener('click', () => {
+      if (ui.worker.value === tag) return;
+      ui.worker.value = tag;
+      ui.worker.dispatchEvent(new Event('change'));
+    });
+    ui.workerTabs.append(button);
+  });
 }
 
 function renderWorkerHint(errorText) {
@@ -548,6 +657,7 @@ function refreshStart() {
   ui.startBtn.disabled = startBusy
     || (selectedDefinition() ? (remoteSetupAction.isActive(ui.worker.value) || remoteQueue.isActive(ui.worker.value)) : isLive());
   markRunningCards();
+  renderWorkerTabs();
 }
 
 async function onStart() {
@@ -907,6 +1017,9 @@ function init(options) {
     setStatus: (message, isError) => ctx.setStatus(message, isError),
     notify: (title, body, force) => notifyDesktop(title, body, force),
     getLists: () => ctx.getLists(),
+    getActions: () => actions,
+    getWorkerTag: () => (ui.worker ? ui.worker.value : ''),
+    getWorkerTags: () => servers.map((server) => server.workertag),
     getSelectedLists: () => selectedLists(),
     collectRecords: (lists) => collectRecords(lists),
     getListsByIds: (ids) => ctx.getLists().filter((list) => ids.includes(list.id)),
@@ -945,6 +1058,7 @@ async function show() {
   remoteQueue.refresh();
   renderWarning();
   renderJob();
+  fitLayout();
   if (firstTime) {
     resumeStoredJob();
     await remoteQueue.resume();

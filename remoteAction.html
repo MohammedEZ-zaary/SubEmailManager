@@ -11,6 +11,10 @@
        (page), remoteSetupAction.js (custom actions), remoteActionLog.js (log) and globalCheck.js. -->
   <div id="remoteActionsPage" class="ra-page">
 
+    <!-- Two columns: on the left what to run (actions, form, templates), on the right what is happening on the
+         selected worker (its queue, job, global check and extra results). The tabs choose the worker. -->
+    <div class="ra-layout" id="raLayout">
+      <div class="ra-col ra-col-setup">
     <section class="panel ra-panel">
       <div class="panel-heading">
         <div><h2>Available actions</h2><p class="panel-hint">Pick an action to run on a remote worker, or add your own.</p></div>
@@ -105,6 +109,42 @@
       <p id="raFormMessage" class="ra-message" role="status"></p>
     </section>
 
+    <!-- Queue templates (custom actions only): save the queue of the worker chosen above and load it again -->
+    <section id="raTemplatesPanel" class="panel ra-panel" data-only="setup">
+      <div class="panel-heading">
+        <div><h2>Queue templates</h2><p id="raTplHint" class="panel-hint"></p></div>
+      </div>
+      <div class="ra-form-grid">
+        <div class="field">
+          <label for="raTplWorker">Worker</label>
+          <select id="raTplWorker"></select>
+        </div>
+        <div class="field">
+          <label for="raTplSelect">Saved templates</label>
+          <select id="raTplSelect"></select>
+        </div>
+        <div class="field">
+          <label for="raTplName">Save the current queue as</label>
+          <input id="raTplName" type="text" maxlength="60" placeholder="e.g. Morning run">
+        </div>
+      </div>
+      <p id="raTplPreview" class="ra-hint ra-tpl-preview"></p>
+      <div class="panel-actions">
+        <button id="raTplDelete" class="button button-quiet button-danger" type="button">Delete</button>
+        <button id="raTplSave" class="button button-quiet" type="button">Save current queue</button>
+        <button id="raTplLoad" class="button button-primary" type="button">Load into queue</button>
+      </div>
+      <p id="raTplMessage" class="ra-message" role="status"></p>
+    </section>
+
+      </div>
+
+      <div class="ra-col ra-col-live" id="raLive">
+        <div id="raWorkerTabs" class="ra-worker-tabs" role="tablist" aria-label="Workers"></div>
+
+        <!-- This part scrolls on its own; the tabs above stay in place -->
+        <div class="ra-col-body" id="raLiveBody">
+
     <!-- Action queues (custom actions only): one section per worker tag, built by remoteQueue.js when the first
          action is added for that worker -->
     <div id="raQueueSections" class="ra-queue-sections" data-only="setup"></div>
@@ -169,11 +209,18 @@
       <div class="ra-table-wrap ra-results"><table class="ra-table" id="raExtrasTable"></table></div>
     </section>
 
+        </div>
+      </div>
+    </div>
+
     <section class="panel ra-panel">
       <div class="panel-heading">
-        <div><h2>Action log</h2><p class="panel-hint">Every action that finishes is saved here. Open one to see its result again.</p></div>
+        <div><h2>Action log</h2><p class="panel-hint">Every action that finishes is saved here. Open one to see its result again. <span id="raLogCount"></span></p></div>
+        <button id="raLogToggle" class="button button-quiet" type="button" aria-expanded="false" aria-controls="raLogBody">Show action log</button>
       </div>
-      <div id="raLog" class="ra-history"></div>
+      <div id="raLogBody" hidden>
+        <div id="raLog" class="ra-history"></div>
+      </div>
     </section>
 
     <section class="panel ra-panel" data-only="newsletters">
