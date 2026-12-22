@@ -15,6 +15,7 @@
 //   - a step is cancelled, fails or times out                         -> the queue stops
 // The state of active queues is kept in localStorage, so they continue after the app is restarted.
 
+const { ipcRenderer } = require('electron');
 const globalCheck = require('./globalCheck');
 const notifications = require('./notifications');
 const setup = require('./remoteSetupAction');
@@ -107,11 +108,221 @@ function init(hostApi) {
 
 function bind() {
   container = document.getElementById('raQueueSections');
+  bindTemplates();
   render();
 }
 
 function refresh() {
+  tplTarget = ''; // a new worker was chosen in the tabs, the templates panel follows it
   render();
+  renderTemplates();
+}
+
+// ---------- queue templates ----------
+// A template is a saved queue: its actions with their loop counts and its sub lists, under a name. It is kept in
+// remoteActionsData.json (main process). It does not belong to a worker: "Load into queue" fills the queue of
+// the worker chosen in the form, and "Save current queue" saves the queue of that worker.
+
+let templates = [];
+let tpl = null; // the elements of the templates panel
+let tplTarget = ''; // the worker picked in the templates panel; empty = the worker shown in the tabs
+
+// The worker the templates panel works on: the one picked in its own list, otherwise the one shown in the tabs.
+function targetTag() {
+  const tags = host.getWorkerTags();
+  return tplTarget && tags.includes(tplTarget) ? tplTarget : host.getWorkerTag();
+}
+
+function setTemplates(list) {
+  templates = Array.isArray(list) ? list.filter((item) => item && item.id && item.name && Array.isArray(item.items)) : [];
+  renderTemplates();
+}
+
+function tplMessage(text, isError) {
+  if (!tpl) return;
+  tpl.message.textContent = text || '';
+  tpl.message.classList.toggle('is-error', Boolean(isError));
+}
+
+const selectedTemplate = () => templates.find((item) => item.id === (tpl && tpl.select.value)) || null;
+
+function renderTemplates(selectId) {
+  if (!tpl) return;
+  const keep = selectId || tpl.select.value;
+  tpl.select.replaceChildren();
+  if (templates.length === 0) {
+    const option = el('option', '', 'No templates yet');
+    option.value = '';
+    tpl.select.append(option);
+  }
+  templates.forEach((item) => {
+    const option = el('option', '', `${item.name} · ${plural(item.items.length, 'action')} · ${plural((item.lists || []).length, 'sub list')}`);
+    option.value = item.id;
+    tpl.select.append(option);
+  });
+  if (templates.some((item) => item.id === keep)) tpl.select.value = keep;
+  const tags = host ? host.getWorkerTags() : [];
+  const tag = host ? targetTag() : '';
+  tpl.worker.replaceChildren();
+  if (tags.length === 0) {
+    const option = el('option', '', 'No workers saved');
+    option.value = '';
+    tpl.worker.append(option);
+  }
+  tags.forEach((name) => {
+    const option = el('option', '', name);
+    option.value = name;
+    tpl.worker.append(option);
+  });
+  if (tags.includes(tag)) tpl.worker.value = tag;
+  tpl.worker.disabled = tags.length === 0;
+  tpl.hint.textContent = tag
+    ? `Load puts a template into the queue of ${tag}. Save stores the queue of ${tag} as a template.`
+    : 'Add a worker in Settings > Remote Server Settings. Templates load into the queue of a worker.';
+  const chosen = selectedTemplate();
+  tpl.load.disabled = !chosen;
+  tpl.del.disabled = !chosen;
+  if (!chosen) { tpl.preview.textContent = ''; return; }
+  const steps = chosen.items.map((item, index) => `${index + 1}. ${item.name} (#${item.number}) · ${plural(item.loops, 'loop')}`);
+  const lists = (chosen.lists || []).map((list) => (list.tag ? `${list.name} (${list.tag})` : list.name));
+  tpl.preview.textContent = `${steps.join('\n')}\nSub lists: ${lists.length ? lists.join(', ') : 'none saved'}`;
+}
+
+function refreshTemplates() { renderTemplates(); }
+
+async function persistTemplates(next, selectId) {
+  const reply = await ipcRenderer.invoke('remote:templates-save', { templates: next });
+  if (!reply || !reply.ok) throw new Error((reply && reply.error) || 'Could not save the templates.');
+  templates = reply.templates;
+  renderTemplates(selectId);
+}
+
+async function saveTemplate() {
+  const tag = targetTag();
+  if (!tag) { tplMessage('Choose a worker first. The template is saved from the queue of that worker.', true); return; }
+  const draft = draftOf(tag);
+  if (draft.items.length === 0) { tplMessage(`The queue for ${tag} is empty. Add actions to it first, then save it as a template.`, true); return; }
+  const name = tpl.name.value.trim();
+  if (!name) { tplMessage('Enter a name for the template, for example "Morning run".', true); tpl.name.focus(); return; }
+  const existing = templates.find((item) => lower(item.name) === lower(name));
+  if (existing) {
+    const ok = await host.confirm({
+      title: `Replace "${existing.name}"?`,
+      message: 'A template with this name already exists. Replace it with the current queue?',
+      confirmLabel: 'Replace',
+      kind: 'question'
+    });
+    if (!ok) return;
+  }
+  const next = {
+    id: existing ? existing.id : '',
+    name,
+    items: draft.items.map(({ number, name: actionName, loops }) => ({ number, name: actionName, loops })),
+    lists: host.getListsByIds(draft.listIds).map((list) => ({ id: list.id, name: list.name || '', tag: list.tag || '' })),
+    savedAt: new Date().toISOString()
+  };
+  const all = existing ? templates.map((item) => (item === existing ? next : item)) : [...templates, next];
+  await persistTemplates(all);
+  const saved = templates.find((item) => lower(item.name) === lower(name));
+  if (saved) tpl.select.value = saved.id;
+  renderTemplates(saved && saved.id);
+  tpl.name.value = '';
+  tplMessage(`Saved "${name}": ${plural(next.items.length, 'action')}, ${plural(next.lists.length, 'sub list')}.`);
+}
+
+async function loadTemplate() {
+  const chosen = selectedTemplate();
+  if (!chosen) { tplMessage('Choose a template to load.', true); return; }
+  const tag = targetTag();
+  if (!tag) { tplMessage('Choose a worker first. The template is loaded into the queue of that worker.', true); return; }
+  const state = stateOf(tag);
+  if (state) {
+    tplMessage(ACTIVE.has(state.phase)
+      ? `The queue for ${tag} is running. Wait for it to finish before loading a template.`
+      : `Press "Close result" in the queue section for ${tag} before loading a template.`, true);
+    return;
+  }
+  const draft = draftOf(tag);
+  if (draft.items.length > 0) {
+    const ok = await host.confirm({
+      title: `Replace the queue for ${tag}?`,
+      message: `The queue has ${plural(draft.items.length, 'action')}. Loading "${chosen.name}" replaces them.`,
+      confirmLabel: 'Replace',
+      kind: 'question'
+    });
+    if (!ok) return;
+  }
+
+  // The actions are found again by their number, so a renamed action still loads and a deleted one is skipped.
+  const known = host.getActions();
+  const items = [];
+  const skipped = [];
+  chosen.items.forEach((item) => {
+    const action = known.find((candidate) => Number(candidate.number) === Number(item.number));
+    if (!action) { skipped.push(`#${item.number} ${item.name}`); return; }
+    items.push({ actionId: action.id, number: Number(action.number), name: action.name, loops: item.loops });
+  });
+  if (items.length === 0) { tplMessage(`None of the actions of "${chosen.name}" are in your action list, so nothing was loaded.`, true); return; }
+
+  // The sub lists are found by id, then by name and tag (in case a list was recreated).
+  const every = host.getLists();
+  const listIds = [];
+  const missing = [];
+  (chosen.lists || []).forEach((saved) => {
+    const found = every.find((list) => list.id === saved.id)
+      || every.find((list) => lower(list.name) === lower(saved.name) && lower(list.tag) === lower(saved.tag));
+    if (!found) { missing.push(saved.name || saved.id); return; }
+    if (!listIds.includes(found.id)) listIds.push(found.id);
+  });
+
+  draft.items = items;
+  draft.listIds = listIds;
+  saveDraft();
+  setMessage(tag, '');
+  render();
+  // The queue was loaded into another worker than the one shown: switch to it, so its queue and job are in view.
+  if (tag !== host.getWorkerTag()) host.viewWorker(tag);
+  if (nodes[tag]) nodes[tag].root.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  const notes = [];
+  if (skipped.length) notes.push(`Not in your action list, skipped: ${skipped.join(', ')}.`);
+  if (missing.length) notes.push(`Sub lists not found: ${missing.join(', ')}.`);
+  if (listIds.length === 0) notes.push('Tick the sub lists in the queue section.');
+  const text = `Loaded "${chosen.name}" into the queue for ${tag}: ${plural(items.length, 'action')}, ${plural(listIds.length, 'sub list')}. ${notes.join(' ')}`.trim();
+  tplMessage(text, notes.length > 0);
+  host.setStatus(text, false);
+}
+
+async function deleteTemplate() {
+  const chosen = selectedTemplate();
+  if (!chosen) return;
+  const ok = await host.confirm({
+    title: `Delete "${chosen.name}"?`,
+    message: 'The template is removed. Queues that already use it are not changed.',
+    confirmLabel: 'Delete',
+    kind: 'danger',
+    danger: true
+  });
+  if (!ok) return;
+  await persistTemplates(templates.filter((item) => item !== chosen));
+  tplMessage(`Deleted "${chosen.name}".`);
+}
+
+function bindTemplates() {
+  const byId = (id) => document.getElementById(id);
+  const select = byId('raTplSelect');
+  if (!select) return;
+  tpl = {
+    select, worker: byId('raTplWorker'), name: byId('raTplName'), preview: byId('raTplPreview'), hint: byId('raTplHint'), message: byId('raTplMessage'),
+    load: byId('raTplLoad'), del: byId('raTplDelete'), save: byId('raTplSave')
+  };
+  const run = (task) => () => { task().catch((error) => tplMessage(error.message, true)); };
+  select.addEventListener('change', () => { tplMessage(''); renderTemplates(); });
+  tpl.worker.addEventListener('change', () => { tplTarget = tpl.worker.value; tplMessage(''); renderTemplates(); });
+  tpl.load.addEventListener('click', run(loadTemplate));
+  tpl.del.addEventListener('click', run(deleteTemplate));
+  tpl.save.addEventListener('click', run(saveTemplate));
+  tpl.name.addEventListener('keydown', (event) => { if (event.key === 'Enter') run(saveTemplate)(); });
+  renderTemplates();
 }
 
 // ---------- building a queue ----------
@@ -722,7 +933,6 @@ function buildSection(tag) {
   if (q) {
     const [text, css] = PHASES[q.phase];
     tools.append(pill(text, css));
-    tools.append(button('Show job', 'button-quiet', () => host.viewWorker(tag), `Show the running job of ${tag} in the job panel`));
   }
   if (active) tools.append(button('Cancel queue', 'button-danger', () => { cancel(tag).catch((error) => setMessage(tag, error.message, true)); }));
   heading.append(title, tools);
@@ -757,10 +967,30 @@ function buildSection(tag) {
 function render() {
   if (!container) return;
   Object.keys(nodes).forEach((tag) => { delete nodes[tag]; });
-  const tags = [...new Set([...Object.keys(drafts), ...Object.keys(queues)])]
-    .filter((tag) => stateOf(tag) || draftOf(tag).items.length > 0);
-  container.replaceChildren(...tags.map(buildSection));
+  // Only the queue of the worker chosen in the tabs is drawn, so the queue, the job and the check under it always
+  // belong together. The other workers show their queue state in their tab (see tabInfo).
+  const current = host.getWorkerTag();
+  const hasQueue = Boolean(current) && Boolean(stateOf(current) || draftOf(current).items.length > 0);
+  if (hasQueue) {
+    container.replaceChildren(buildSection(current));
+  } else {
+    container.replaceChildren(el('p', 'ra-hint ra-live-empty', current
+      ? `No queue for ${current} yet. Select an action, set Loop times and press "Add to queue".`
+      : 'Choose a worker tag to see its queue and jobs here.'));
+  }
   host.refreshStart();
 }
 
-module.exports = { init, bind, refresh, addAction, resume, isActive };
+// What a worker's tab shows: { text, kind } with kind '' | 'ready' | 'running' | 'waiting' | 'done'.
+function tabInfo(tag) {
+  const q = stateOf(tag);
+  if (q && q.phase === 'waiting') return { text: 'Decision needed', kind: 'waiting' };
+  if (q && ACTIVE.has(q.phase)) return { text: `Queue ${Math.min(q.index + 1, q.items.length)}/${q.items.length}`, kind: 'running' };
+  if (setup.isActive(tag)) return { text: 'Running', kind: 'running' };
+  if (q) return { text: (PHASES[q.phase] || ['Finished'])[0], kind: 'done' };
+  const queued = draftOf(tag).items.length;
+  if (queued > 0) return { text: `${queued} queued`, kind: 'ready' };
+  return { text: 'Idle', kind: '' };
+}
+
+module.exports = { init, bind, refresh, addAction, resume, isActive, setTemplates, refreshTemplates, tabInfo };

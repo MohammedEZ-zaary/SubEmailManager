@@ -36,6 +36,36 @@
 .ra-page[data-kind="setup"] [data-only="newsletters"],
 .ra-page[data-kind="newsletters"] [data-only="setup"] { display: none !important; }
 .ra-page { display: grid; gap: 16px; padding-bottom: 24px; }
+
+/* two columns: setup on the left, the selected worker's live view on the right */
+.ra-layout { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 16px; align-items: start; }
+.ra-col { display: grid; gap: 16px; min-width: 0; align-content: start; }
+@media (max-width: 1100px) { .ra-layout { grid-template-columns: minmax(0, 1fr); } }
+/* wide windows: the page keeps its own height (set in remoteActions.js, --ra-h) and each column scrolls on its own */
+@media (min-width: 1101px) {
+  .ra-layout { height: var(--ra-h, auto); grid-template-rows: minmax(0, 1fr); align-items: stretch; }
+  .ra-col-setup, .ra-col-body { overflow-y: auto; overscroll-behavior: contain; padding-right: 6px; }
+  .ra-col-live { grid-template-rows: auto minmax(0, 1fr); align-content: stretch; }
+}
+
+/* worker tabs: one per worker, with its color and state */
+.ra-worker-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+.ra-wtab { --wcolor: var(--blue); display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; color: var(--text); background: var(--surface-soft); border: 1px solid var(--line); border-radius: 12px; font: inherit; font-size: 13px; font-weight: 650; cursor: pointer; }
+.ra-wtab:hover { background: var(--surface-hover); }
+.ra-wtab[aria-selected="true"] { background: var(--active-bg); border-color: var(--wcolor); box-shadow: inset 0 -3px 0 var(--wcolor); }
+.ra-wdot { flex: 0 0 auto; width: 10px; height: 10px; background: var(--wcolor); border-radius: 50%; }
+.ra-wstate { color: var(--muted); font-size: 11px; font-weight: 600; }
+.ra-wtab.is-running .ra-wdot { animation: ra-pulse 1.2s ease-in-out infinite; }
+.ra-wtab.is-running .ra-wstate { color: var(--blue); }
+.ra-wtab.needs-decision { border-color: #e0a030; background: color-mix(in srgb, #f59e0b 14%, transparent); }
+.ra-wtab.needs-decision .ra-wstate { color: #b7791f; font-weight: 700; }
+@keyframes ra-pulse { 50% { opacity: .3; transform: scale(.8); } }
+@media (prefers-reduced-motion: reduce) { .ra-wtab.is-running .ra-wdot { animation: none; } }
+/* every panel of the live column carries the color of the selected worker, so queue, job and check never mix */
+/* the right column: tabs stay put, the body under them scrolls */
+.ra-col-body { display: grid; gap: 16px; min-width: 0; align-content: start; }
+.ra-col-live .panel { border-left: 4px solid var(--worker-color, var(--line)); }
+.ra-live-empty { margin: 0; padding: 14px 16px; background: var(--surface-soft); border: 1px dashed var(--line); border-radius: 12px; }
 .ra-panel { margin: 0; }
 .ra-actions { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
 .ra-action-card { position: relative; background: var(--surface-soft); border: 1px solid var(--line); border-radius: 14px; }
@@ -48,14 +78,14 @@
 .ra-notify { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; font-weight: 600; cursor: pointer; }
 .ra-notify input { width: 15px; height: 15px; margin: 0; accent-color: var(--blue); }
 .ra-add-form { margin-top: 14px; padding: 14px; background: var(--surface-soft); border: 1px solid var(--line); border-radius: 14px; }
-.ra-console { max-height: 260px; margin: 12px 0 0; padding: 12px; overflow: auto; color: var(--text); background: var(--input-bg); border: 1px solid var(--line); border-radius: 12px; font: 12px/1.5 Consolas, "Courier New", monospace; white-space: pre-wrap; overflow-wrap: anywhere; scrollbar-width: thin; }
+.ra-console { max-height: 260px; margin: 12px 0 0; padding: 12px; overflow: auto; color: var(--text); background: var(--input-bg); border: 1px solid var(--line); border-radius: 12px; font: 12px/1.5 Consolas, "Courier New", monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ra-details { margin-top: 10px; color: var(--muted); font-size: 12px; }
 .ra-details summary { cursor: pointer; }
 .ra-check-sections { display: grid; gap: 14px; margin-top: 12px; }
 .ra-check-section { padding: 12px; background: var(--surface-soft); border: 1px solid var(--line); border-radius: 12px; }
 .ra-check-head { display: flex; align-items: center; gap: 10px; }
 .ra-check-head .button:first-of-type { margin-left: auto; }
-.ra-raw { max-height: 220px; margin: 10px 0 0; padding: 10px; overflow: auto; background: var(--input-bg); border: 1px solid var(--line); border-radius: 10px; font: 12px/1.5 Consolas, "Courier New", monospace; white-space: pre; user-select: text; scrollbar-width: thin; }
+.ra-raw { max-height: 220px; margin: 10px 0 0; padding: 10px; overflow: auto; background: var(--input-bg); border: 1px solid var(--line); border-radius: 10px; font: 12px/1.5 Consolas, "Courier New", monospace; white-space: pre; user-select: text; }
 .ra-log-buttons { text-align: right; white-space: nowrap; }
 .ra-log-buttons .button { margin-left: 6px; }
 .ra-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; margin-bottom: 14px; }
@@ -66,7 +96,7 @@
 .ra-message { min-height: 16px; margin: 10px 0 0; color: var(--ok); font-size: 12px; }
 .ra-message.is-error { color: var(--danger); }
 
-.ra-lists { max-height: 240px; overflow-y: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--input-bg); scrollbar-width: thin; }
+.ra-lists { max-height: 240px; overflow-y: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--input-bg); }
 .field .ra-list-row { display: flex; align-items: center; gap: 10px; margin: 0; padding: 9px 12px; color: var(--text); font-size: 13px; font-weight: 500; border-bottom: 1px solid var(--line); cursor: pointer; }
 .field .ra-list-row:last-child { border-bottom: 0; }
 .field .ra-list-row:hover { background: var(--surface-hover); }
@@ -81,6 +111,7 @@
 .ra-group-toggle { font-size: 12px; }
 .ra-group-toggle:disabled { color: var(--muted); cursor: default; text-decoration: none; }
 .ra-table tr.ra-row-outside td { color: var(--muted); opacity: .55; }
+.ra-tpl-preview { white-space: pre-line; }
 .ra-empty { margin: 0; padding: 16px; color: var(--muted); font-size: 13px; text-align: center; }
 
 .ra-warning { margin-top: 14px; padding: 12px 14px; color: var(--text); background: color-mix(in srgb, #f59e0b 14%, transparent); border: 1px solid color-mix(in srgb, #f59e0b 45%, transparent); border-radius: 12px; font-size: 12.5px; line-height: 1.5; }
@@ -90,12 +121,27 @@
 .ra-progress { height: 8px; overflow: hidden; background: color-mix(in srgb, var(--muted) 18%, transparent); border-radius: 999px; }
 .ra-progress-bar { width: 0; height: 100%; background: var(--blue); border-radius: 999px; transition: width .4s ease; }
 .ra-subtitle { margin: 18px 0 8px; font-size: 13px; }
-.ra-table-wrap { margin-top: 12px; overflow: auto; border: 1px solid var(--line); border-radius: 12px; scrollbar-width: thin; }
+.ra-table-wrap { margin-top: 12px; overflow: auto; border: 1px solid var(--line); border-radius: 12px; }
 .ra-results { max-height: 320px; }
 .ra-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
 .ra-table th { position: sticky; top: 0; padding: 8px 12px; color: var(--muted); text-align: left; background: var(--surface-solid); font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; white-space: nowrap; }
 .ra-table td { padding: 8px 12px; border-top: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
 .ra-empty-cell { color: var(--muted); text-align: center; }
+
+
+/* ---------- modern scrollbars ----------
+   Slim rounded thumb on a clear track. The scroll area under the mouse gets .ra-scroll-active (remoteActions.js
+   follows the cursor), so its thumb turns blue and the big columns get a thin accent edge: you can see which
+   area the mouse wheel will scroll. */
+.ra-col-setup, .ra-col-body, .ra-lists, .ra-console, .ra-raw, .ra-table-wrap { --sb: color-mix(in srgb, var(--muted) 40%, transparent); --sb-on: color-mix(in srgb, var(--blue) 80%, transparent); }
+.ra-col-setup::-webkit-scrollbar, .ra-col-body::-webkit-scrollbar, .ra-lists::-webkit-scrollbar, .ra-console::-webkit-scrollbar, .ra-raw::-webkit-scrollbar, .ra-table-wrap::-webkit-scrollbar { width: 14px; height: 14px; }
+.ra-col-setup::-webkit-scrollbar-track, .ra-col-body::-webkit-scrollbar-track, .ra-lists::-webkit-scrollbar-track, .ra-console::-webkit-scrollbar-track, .ra-raw::-webkit-scrollbar-track, .ra-table-wrap::-webkit-scrollbar-track { margin: 6px; background: transparent; border-radius: 999px; }
+.ra-col-setup::-webkit-scrollbar-thumb, .ra-col-body::-webkit-scrollbar-thumb, .ra-lists::-webkit-scrollbar-thumb, .ra-console::-webkit-scrollbar-thumb, .ra-raw::-webkit-scrollbar-thumb, .ra-table-wrap::-webkit-scrollbar-thumb { background: var(--sb); background-clip: padding-box; border: 4px solid transparent; border-radius: 999px; }
+.ra-col-setup::-webkit-scrollbar-thumb:hover, .ra-col-body::-webkit-scrollbar-thumb:hover, .ra-lists::-webkit-scrollbar-thumb:hover, .ra-console::-webkit-scrollbar-thumb:hover, .ra-raw::-webkit-scrollbar-thumb:hover, .ra-table-wrap::-webkit-scrollbar-thumb:hover { background: var(--blue); background-clip: padding-box; }
+.ra-scroll-active::-webkit-scrollbar-thumb { background: var(--sb-on); background-clip: padding-box; }
+.ra-scroll-active::-webkit-scrollbar-track { background: color-mix(in srgb, var(--blue) 8%, transparent); }
+.ra-col-setup.ra-scroll-active, .ra-col-body.ra-scroll-active { box-shadow: inset -2px 0 0 color-mix(in srgb, var(--blue) 35%, transparent); }
+::-webkit-scrollbar-corner { background: transparent; }
 
 /* running tag on an action card */
 .ra-card-live { justify-self: start; margin-top: 2px; }
