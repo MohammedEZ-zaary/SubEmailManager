@@ -14,7 +14,7 @@ const afterActions = require('./afterActions');
 const POLL_MS = 5000;
 const LOG_LINES = 100;
 const STORAGE_KEY = 'remoteActiveSetupJob';
-const LIVE_CHECK_ACTION = 17; // "Live check" runs this action number from the action list
+const LIVE_CHECK_ACTION = 1; // "Live check" runs this action number from the action list
 const TERMINAL = new Set(['finished', 'cancelled', 'failed', 'prompt_timeout']);
 const LOG_KEYS = ['log', 'logs', 'logTail', 'tail', 'lines', 'progress', 'progressLog', 'output'];
 
@@ -627,8 +627,8 @@ function checkSection(file, data, entry) {
   return box;
 }
 
-// "Live check": copies the emails of one check section to the _MAILS file on the worker and runs action 17
-// from the action list. When action 17 is not in the list, the emails are only copied to _MAILS.
+// "Live check": copies the emails of one check section to the _MAILS file on the worker and runs action 1
+// from the action list. When action 1 is not in the list, the emails are only copied to _MAILS.
 async function liveCheck(entry, file, data) {
   if (isActive(entry.workertag)) throw new Error(`An action is already running on ${entry.workertag}. Wait for it to finish before starting a live check.`);
   if (host.queueActive(entry.workertag)) throw new Error(`The action queue for ${entry.workertag} is active. Finish or cancel the queue before starting a live check.`);
