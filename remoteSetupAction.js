@@ -10,6 +10,7 @@ const { ipcRenderer } = require('electron');
 const dataUtils = require('./data-utils');
 const globalCheck = require('./globalCheck');
 const afterActions = require('./afterActions');
+const raUi = require('./raUi');
 
 const POLL_MS = 5000;
 const LOG_LINES = 100;
@@ -429,6 +430,8 @@ async function runCheck(current) {
     };
     if (lists.length === 0) entry.check.note = 'The selected sub lists no longer exist, so nothing could be compared.';
     await host.log.upsert(entry);
+    // The Proxies page keeps the proxy health from every check. It must never break a check.
+    try { if (host.onCheck) host.onCheck(entry); } catch (error) { /* ignore */ }
     if (entry.workertag === viewTag) showCheck(entry);
     host.logChanged();
     return entry.check;
@@ -691,9 +694,8 @@ function showCheck(entry, options) {
   const compared = check.lists && check.lists.length ? check.lists.join(', ') : 'the selected sub lists';
   const scope = entry.sentEmails ? ` Only the ${plural(entry.sentEmails.length, 'email')} sent in this run were compared.` : '';
   ui.checkSummary.textContent = `${check.note ? `${check.note} ` : ''}Compared with ${compared}.${scope} Checked ${formatTime(check.ranAt)}. ${globalCheck.summarize(check)}.`;
-  globalCheck.CHECK_FILES.forEach((file) => {
-    if (check[file.key]) ui.checkSections.append(checkSection(file, check[file.key], entry));
-  });
+  ui.checkSections.append(raUi.checkTabs(globalCheck.CHECK_FILES.filter((file) => check[file.key])
+    .map((file) => ({ label: file.label, data: check[file.key], box: checkSection(file, check[file.key], entry) }))));
   if (!options || options.scroll !== false) ui.checkPanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
@@ -814,7 +816,10 @@ function renderJob(changed) {
   renderRefresh();
 }
 
-module.exports = {
+// The log lines of the job running on a worker, as last polled.
+const logLines = (tag) => (jobs.get(tag) ? extractLog(jobs.get(tag).data) : []);
+
+module.exports = { logLines,
   init, bind, applyDefinition, start, launch, resume, isActive, runningActionNumber,
   setView, showCheck, checkEntry, cancelActive, setFinishedHandler, LIVE_CHECK_ACTION
 };

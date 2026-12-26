@@ -330,6 +330,24 @@
 
     /* ---- selection, filters, stars, hover card ---- */
     .menu-list-left { right: auto; left: 0; }
+    #insightsExtra { display: grid; gap: 14px; margin-bottom: 14px; }
+    .in-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+    .in-card { display: grid; gap: 4px; padding: 12px 14px; text-align: left; color: inherit; font: inherit; background: transparent; border: 1px solid var(--line); border-radius: 12px; cursor: pointer; }
+    .in-card[aria-expanded="true"] { border-color: var(--blue); background: var(--active-bg); }
+    .in-records { display: grid; max-height: 280px; overflow-y: auto; margin-top: 10px; }
+    .in-record, .in-rate { color: inherit; font: inherit; font-size: 12px; text-align: left; background: transparent; border: 0; border-bottom: 1px solid var(--line); cursor: pointer; }
+    .in-record { padding: 7px 4px; }
+    .in-record:hover, .in-rate:enabled:hover { background: var(--active-bg); }
+    .in-rate { display: grid; grid-template-columns: minmax(0, 2fr) minmax(60px, 3fr) 42px 80px; gap: 10px; align-items: center; width: 100%; padding: 8px 4px; }
+    .in-rate:disabled { cursor: default; }
+    .in-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .in-track { height: 7px; overflow: hidden; background: var(--line); border-radius: 999px; }
+    .in-fill { display: block; height: 100%; background: var(--danger); }
+    #changedFilterList { min-width: 290px; max-height: 55vh; overflow-y: auto; font-size: 12px; }
+    #changedFilterList .menu-check, #changedFilterList .menu-item { min-height: 0; padding-top: 4px; padding-bottom: 4px; }
+    .changed-row { display: grid; grid-template-columns: 1fr auto; column-gap: 6px; }
+    .bad-date-filter { display: flex; flex-wrap: wrap; gap: 6px; }
+    .bad-date-filter select, .bad-date-filter input { min-height: 34px; padding: 4px 10px; color: var(--input-text); background: var(--input-bg); border: 1px solid var(--glass-border); border-radius: 10px; font: inherit; font-size: 12px; }
     .menu-check { display: flex; align-items: center; gap: 9px; padding: 7px 10px; color: var(--text-secondary); border-radius: 8px; font-size: 12px; cursor: pointer; }
     .menu-check:hover { color: var(--active-text); background: var(--active-bg); }
     .menu-check input { margin: 0; accent-color: var(--blue); }
@@ -537,14 +555,29 @@
       .field-full { grid-column: auto; }
       .panel { padding: 15px; }
     }
+    .nav-toggle { align-self: stretch; flex: none; min-height: 28px; margin-bottom: 8px; padding: 2px 8px; font-size: 12px; }
+    @media (max-width: 760px) { .nav-toggle { display: none; } }
+    /* Collapsed menu: a narrow rail with icons only. */
+    @media (min-width: 761px) {
+      .app-shell.is-nav-collapsed { grid-template-columns: 60px minmax(0, 1fr); }
+      .is-nav-collapsed .sidebar { padding-left: 8px; padding-right: 8px; overflow-x: hidden; }
+      .is-nav-collapsed .sidebar > :not(.brand):not(.nav-toggle):not(.section-nav):not(.sidebar-bottom) { display: none !important; }
+      .is-nav-collapsed .brand > :not(.brand-mark), .is-nav-collapsed .nav-text, .is-nav-collapsed .sidebar-footer { display: none; }
+      .is-nav-collapsed .brand { justify-content: center; margin-left: 0; margin-right: 0; }
+      .is-nav-collapsed .section-nav-item { justify-content: center; padding-left: 0; padding-right: 0; }
+      .is-nav-collapsed .nav-badge { position: absolute; top: 0; right: 0; font-size: 9px; }
+      .is-nav-collapsed .sidebar-bottom { margin-top: auto; }
+    }
   </style>
   <link rel="stylesheet" href="remote.css">
+  <link rel="stylesheet" href="proxies.css">
   <link rel="stylesheet" href="notifications.css">
 </head>
 <body>
   <div class="app-shell">
     <aside class="sidebar">
       <div class="brand"><span class="brand-mark">✉</span><span>Email Sub Manager</span></div>
+      <button id="navToggle" class="button button-quiet nav-toggle" type="button"></button>
       <p class="side-label nav-label">Workspace</p>
       <nav class="section-nav" aria-label="Application sections">
         <button class="section-nav-item active" type="button" data-app-section="main" aria-current="page"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg><span class="nav-text">Main</span></button>
@@ -552,6 +585,7 @@
         <button class="section-nav-item" type="button" data-app-section="bad"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16"/><path d="M10 11v6M14 11v6"/><path d="M6 7l1 13h10l1-13"/><path d="M9 7V4h6v3"/></svg><span class="nav-text">Bad Records</span><span id="badCountBadge" class="nav-badge" hidden></span></button>
         <button class="section-nav-item" type="button" data-app-section="workflow"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="10" rx="1.5"/><rect x="17" y="4" width="4" height="13" rx="1.5"/></svg><span class="nav-text">WorkFlow</span></button>
         <button class="section-nav-item" type="button" data-app-section="remote"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><span class="nav-text">Remote Actions</span></button>
+        <button class="section-nav-item" type="button" data-app-section="proxies"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></svg><span class="nav-text">Proxies</span></button>
       </nav>
       <div class="side-head"><p id="listsLabel" class="side-label">Subscription lists</p><span id="listsCount" class="list-count">0</span><button id="addListBtn" class="icon-btn" type="button" title="New list" aria-label="New list"><svg class="icon-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
       <div class="search-wrap"><svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg><input id="listSearch" class="list-search" type="search" aria-label="Search subscription lists and records" placeholder="Search list, email, proxy…"><button id="clearSearchBtn" class="search-clear" type="button" aria-label="Clear search" title="Clear search" hidden>×</button></div>
@@ -627,6 +661,19 @@
                   <summary id="changedFilterSummary" class="button button-quiet" title="Show only records whose password, proxy, ... was changed, or that never changed">Changed</summary>
                   <div id="changedFilterList" class="menu-list menu-list-left"></div>
                 </details>
+                <div id="badDateFilter" class="bad-date-filter" hidden>
+                  <select id="badDatePreset" aria-label="Date moved to Bad Records">
+                    <option value="">Any date</option>
+                    <option value="today">Today</option>
+                    <option value="yesterday">Yesterday</option>
+                    <option value="week">Last 7 days</option>
+                    <option value="month">Last 30 days</option>
+                    <option value="day">On one day…</option>
+                    <option value="range">Between dates…</option>
+                  </select>
+                  <input id="badDateFrom" type="date" aria-label="Date or start date" hidden>
+                  <input id="badDateTo" type="date" aria-label="End date" hidden>
+                </div>
                 <span id="recordCount" class="record-count"></span>
                 <div class="records-actions">
                   <button id="toggleSecretsBtn" class="button button-quiet" type="button" aria-pressed="false">Show secrets</button>
@@ -636,6 +683,7 @@
                       <button id="copyExcelBtn" class="menu-item" type="button">Copy for Excel</button>
                       <button id="copyRawBtn" class="menu-item" type="button">Copy as raw text</button>
                       <button id="exportExcelBtn" class="menu-item" type="button">Download .xlsx file</button>
+                      <div id="loadMailsItems"></div>
                     </div>
                   </details>
                   <details id="bulkEditMenu" class="menu">
@@ -676,6 +724,8 @@
 
         <section id="remoteView" hidden></section>
 
+        <section id="proxyView" hidden></section>
+
         <section id="insightsView" hidden>
           <div class="panel-heading">
             <div><h2>Insights</h2><p class="panel-hint">A summary of your lists, email records, and available actions.</p></div>
@@ -686,6 +736,7 @@
             <div class="stat-card"><span class="eyebrow">Available actions</span><strong id="actionStat" class="stat-value">0</strong></div>
             <div class="stat-card stat-card-bad"><span class="eyebrow">Bad records</span><strong id="badStat" class="stat-value">0</strong><span id="badStatHint" class="stat-hint">Deleted from Main</span></div>
           </div>
+          <div id="insightsExtra"></div>
           <section class="panel" id="insightsTrendPanel">
             <div class="panel-heading">
               <div><h2>Good vs bad records</h2><p class="panel-hint">How the number of good and bad email records changes day by day.</p></div>

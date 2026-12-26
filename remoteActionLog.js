@@ -81,4 +81,6 @@ function render(container, { onOpen, onDelete }) {
   container.append(wrap);
 }
 
-module.exports = { setEntries, get, upsert, remove, render };
+const all = () => entries;
+
+module.exports = { setEntries, get, all, upsert, remove, render };

@@ -5,34 +5,27 @@
 // the sub lists ticked there are the emails that queue works on. Queues of different workers run at the same time;
 // a worker never runs two things at once.
 //
-// Every step is a normal action run (remoteSetupAction.launch): the emails go to the worker's _MAILS file, the
-// action runs, the status is polled, the global check runs. When a step is done:
-//   - nothing in "Not OK" and "Bad proxy" (and both files were read)  -> the next action starts by itself
-//   - something in "Not OK" or "Bad proxy"                            -> the queue PAUSES, the user is notified
-//     and picks: ignore and continue / remove the Bad proxy emails / remove the Not OK emails / remove both
-//     (removed emails are left out of _MAILS for the next actions) / cancel the whole queue
-//   - the last action finished                                        -> the queue is done
-//   - a step is cancelled, fails or times out                         -> the queue stops
+// Every step is a normal action run (remoteSetupAction.launch). The actions run in order without pausing. Emails
+// in "Not OK" or "Bad proxy" are retried once, with the same action and proxy, after the last action. Emails only
+// in "OK" get record.done_actions[number], and can be skipped next time. A cancelled or failed step stops the queue.
 // The state of active queues is kept in localStorage, so they continue after the app is restarted.
 
 const { ipcRenderer } = require('electron');
 const globalCheck = require('./globalCheck');
 const notifications = require('./notifications');
 const setup = require('./remoteSetupAction');
+const pipeline = require('./pipelineView');
+const raUi = require('./raUi');
+const liveProgress = require('./liveProgress');
 
 const STATE_KEY = 'remoteQueueState';
 const DRAFT_KEY = 'remoteQueueDrafts';
 const ACTIVE = new Set(['starting', 'running', 'waiting']);
-// A paused queue waits this long for the user's decision, then continues with "Ignore and continue".
-const DECISION_TIMEOUT_MS = 10 * 60 * 1000;
-
 let host = null;
 let container = null;
 let drafts = {};         // worker tag -> { items: [{ actionId, number, name, loops }], listIds: [] }
 let queues = {};         // worker tag -> the queue that runs (or ran) on that worker
 let messages = {};       // worker tag -> { text, isError } shown under its section
-let busyDecision = new Set();
-let decisionTimer = null;
 const nodes = {};        // worker tag -> { root } of the sections on the page
 
 const el = (tag, className, text) => {
@@ -85,6 +78,7 @@ function loadDraft() {
     Object.entries(parsed).forEach(([tag, value]) => {
       const list = Array.isArray(value) ? value : (value && Array.isArray(value.items) ? value.items : []);
       drafts[tag] = {
+        skipDone: Boolean(value && value.skipDone),
         listIds: value && Array.isArray(value.listIds) ? value.listIds.map(String) : [],
         items: list
           .filter((item) => item && Number.isSafeInteger(Number(item.number)) && item.name && Number(item.loops) >= 1)
@@ -98,7 +92,7 @@ function loadDraft() {
 
 // ---------- setup ----------
 
-// hostApi: confirm, setStatus, notify, getLists, getListsByIds, getSelectedLists, collectRecords, confirmMismatch,
+// hostApi: dataChanged, confirm, setStatus, notify, getLists, getListsByIds, getSelectedLists, collectRecords, confirmMismatch,
 //          refreshStart, showCheck, viewWorker, isViewing, logEntries, log
 function init(hostApi) {
   host = hostApi;
@@ -109,6 +103,7 @@ function init(hostApi) {
 function bind() {
   container = document.getElementById('raQueueSections');
   bindTemplates();
+  raUi.bindSide();
   render();
 }
 
@@ -371,7 +366,7 @@ function clearAll(tag) {
   const state = stateOf(tag);
   if (state && ACTIVE.has(state.phase)) return;
   if (state) delete queues[tag]; // "Close result"
-  else drafts[tag] = { items: [], listIds: draftOf(tag).listIds };
+  else drafts[tag] = { items: [], listIds: draftOf(tag).listIds, skipDone: draftOf(tag).skipDone };
   saveDraft();
   setMessage(tag, '');
   render();
@@ -417,15 +412,17 @@ async function start(tag) {
     listIds: lists.map((list) => list.id),
     items: draft.items.map((item) => ({ ...item })),
     index: 0,
-    removed: [],          // emails (lower case) taken out of _MAILS by the user's decisions
-    steps: [],            // one result per step that has run
-    phase: 'starting',    // starting | running | waiting | done | cancelled | failed
+    stage: 'main',        // main | retry
+    skipDone: Boolean(draft.skipDone),
+    steps: [],            // main results, by action position
+    retries: [],          // retry results, by action position
+    phase: 'starting',    // starting | running | done | cancelled | failed
     cancelRequested: false,
     currentLogId: '',
-    waitingLogId: '',
     startedAt: new Date().toISOString()
   };
   queues[tag] = q;
+  raUi.setSide(true);
   saveState();
   render();
   host.setStatus(`${label(q)} started: ${plural(q.items.length, 'action')}.`);
@@ -437,12 +434,26 @@ async function runStep(q) {
   const item = q.items[q.index];
   try {
     const lists = host.getListsByIds(q.listIds);
-    const removed = new Set(q.removed);
-    const records = host.collectRecords(lists).filter((record) => !removed.has(lower(record.email)));
     if (lists.length === 0) throw new Error('The sub lists of this queue no longer exist.');
-    if (records.length === 0) throw new Error('There are no emails left to send to the worker.');
+    const all = host.collectRecords(lists);
+    let records = all;
+    if (q.stage === 'retry') {
+      const failed = new Set(q.steps[q.index].failed);
+      records = all.filter((record) => failed.has(lower(record.email)));
+    } else if (q.skipDone) {
+      records = all.filter((record) => !(record.done_actions && record.done_actions[item.number]));
+    }
+    const result = { state: 'running', emails: records.map((record) => lower(record.email)), sent: records.length, skipped: q.stage === 'main' ? all.length - records.length : 0, ok: 0, failed: [], startedAt: Date.now() };
+    resultsOf(q)[q.index] = result;
+    if (records.length === 0) {
+      result.state = 'skipped';
+      next(q);
+      return;
+    }
 
     q.phase = 'starting';
+    q.stepStartedAt = new Date().toISOString();
+    saveState();
     render();
     const entry = await setup.launch({
       workertag: q.workertag,
@@ -451,7 +462,7 @@ async function runStep(q) {
       loops: item.loops,
       lists,
       records,
-      restricted: removed.size > 0,
+      restricted: records.length !== all.length,
       queueId: q.id,
       queueStep: q.index + 1,
       queueTotal: q.items.length
@@ -468,107 +479,63 @@ async function runStep(q) {
   }
 }
 
-// ---------- decision countdown ----------
+const resultsOf = (q) => (q.stage === 'retry' ? q.retries : q.steps);
 
-function formatCountdown(ms) {
-  const total = Math.max(0, Math.ceil(ms / 1000));
-  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+// Saves "this action succeeded" on every record (in the queue's sub lists) that has one of these emails.
+function markDone(q, number, emails) {
+  if (emails.length === 0) return;
+  const wanted = new Set(emails);
+  const at = new Date().toISOString();
+  host.getListsByIds(q.listIds).forEach((list) => list.emails.forEach((record) => {
+    if (wanted.has(lower(record.email))) record.done_actions = { ...record.done_actions, [number]: at };
+  }));
+  host.dataChanged();
 }
 
-const countdownText = (ms) => `No answer in ${formatCountdown(ms)}: the queue then continues with "Ignore and continue".`;
-
-// One timer for all paused queues. It updates the shown countdown and, when the time is up, takes the default
-// decision (ignore and continue). It stops by itself when no queue is paused.
-function ensureDecisionTimer() {
-  if (decisionTimer) return;
-  decisionTimer = setInterval(decisionTick, 1000);
-}
-
-function decisionTick() {
-  let waiting = 0;
-  Object.values(queues).forEach((q) => {
-    if (!q || q.phase !== 'waiting') return;
-    waiting += 1;
-    if (!q.decisionDeadline) { q.decisionDeadline = Date.now() + DECISION_TIMEOUT_MS; saveState(); }
-    const left = q.decisionDeadline - Date.now();
-    if (left <= 0) {
-      if (!busyDecision.has(q.workertag)) {
-        decide(q.workertag, 'ignore', true).catch((error) => setMessage(q.workertag, error.message, true));
-      }
+// Main actions in order, then one retry of each action that left failed emails.
+function next(q) {
+  if (q.cancelRequested) { endQueue(q, 'cancelled', `${label(q)} cancelled.`); return; }
+  if (q.stage === 'main' && q.index < q.items.length - 1) {
+    q.index += 1;
+  } else {
+    const waiting = q.items.map((_, i) => i).filter((i) => q.steps[i] && q.steps[i].failed.length && !q.retries[i]);
+    if (waiting.length === 0) {
+      endQueue(q, 'done', `${label(q)} finished. See the final report.`);
       return;
     }
-    const node = nodes[q.workertag] && nodes[q.workertag].root.querySelector('.ra-countdown');
-    if (node) node.textContent = countdownText(left);
-  });
-  if (waiting === 0) { clearInterval(decisionTimer); decisionTimer = null; }
+    q.stage = 'retry';
+    q.index = waiting[0];
+  }
+  q.phase = 'starting';
+  saveState();
+  render();
+  runStep(q);
 }
 
 // Called by remoteSetupAction when a step has its final status and its global check.
 async function onStepEnded(entry) {
   const q = queueById(entry.queueId);
   if (!q || q.phase !== 'running') return;
-  const index = q.index;
-  const item = q.items[index];
-  const name = `${item.name} (#${item.number})`;
-  const found = globalCheck.issues(entry.status === 'finished' ? entry.check : null);
-  const step = {
-    status: entry.status, logId: entry.id,
-    notOk: found.notOk, badProxy: found.badProxy, ok: found.ok, unreadable: found.unreadable
-  };
-  q.steps[index] = step;
-
+  const item = q.items[q.index];
+  const result = resultsOf(q)[q.index];
+  result.endedAt = Date.now();
   if (entry.status !== 'finished') {
-    const text = entry.status.replace(/_/g, ' ');
-    endQueue(q, q.cancelRequested || entry.status === 'cancelled' ? 'cancelled' : 'failed', `${label(q)} stopped: ${name} ${text}.`);
+    result.state = 'stopped';
+    endQueue(q, q.cancelRequested || entry.status === 'cancelled' ? 'cancelled' : 'failed', `${label(q)} stopped: ${item.name} (#${item.number}) ${entry.status.replace(/_/g, ' ')}.`);
     return;
   }
-  if (q.cancelRequested) {
-    endQueue(q, 'cancelled', `${label(q)} cancelled after ${name}.`);
-    return;
-  }
-
-  const summary = entry.check ? globalCheck.summarize(entry.check) : 'no global check';
-  if (index >= q.items.length - 1) {
-    const removedNote = q.removed.length ? ` ${plural(q.removed.length, 'email')} were removed along the way.` : '';
-    endQueue(q, 'done', `${label(q)} finished: ${plural(q.items.length, 'action')} ran. Last check: ${summary}.${removedNote}`);
-    return;
-  }
-
-  const needsDecision = found.notOk > 0 || found.badProxy > 0 || found.unreadable.length > 0;
-  if (!needsDecision) {
-    step.decision = 'auto';
-    host.setStatus(`${label(q)} step ${index + 1} of ${q.items.length} finished with nothing in Not OK or Bad proxy. Starting the next action.`);
-    advance(q);
-    return;
-  }
-
-  // Pause and ask.
-  q.phase = 'waiting';
-  q.waitingLogId = entry.id;
-  q.decisionDeadline = Date.now() + DECISION_TIMEOUT_MS;
-  saveState();
-  render();
-  ensureDecisionTimer();
-  if (host.isViewing(q.workertag)) host.showCheck(entry, { scroll: false });
-  const problems = [];
-  if (found.notOk) problems.push(`${found.notOk} Not OK`);
-  if (found.badProxy) problems.push(`${found.badProxy} Bad proxy`);
-  if (found.unreadable.length) problems.push(`could not read ${found.unreadable.join(', ')}`);
-  const message = `${q.workertag}: ${name} finished with ${problems.join(', ')}. The queue is paused. Open Remote Actions to choose what to do. With no answer in 10 minutes it continues with "Ignore and continue".`;
-  notifications.add({ level: 'warn', title: `Queue ${q.workertag} paused: your decision is needed`, message, link: 'remote' });
-  host.notify(`Queue ${q.workertag} paused: decision needed`, message, true);
-  host.setStatus(`${label(q)} paused after ${name}. Choose what to do in Remote Actions.`, true);
-  if (nodes[q.workertag]) nodes[q.workertag].root.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-}
-
-function advance(q) {
-  q.index += 1;
-  q.phase = 'starting';
-  q.waitingLogId = '';
-  q.decisionDeadline = 0;
-  saveState();
-  render();
-  runStep(q);
+  const check = entry.check || {};
+  const readable = (key) => Boolean(check[key]) && !check[key].error;
+  // An email in both Bad proxy and Not OK counts once.
+  result.failed = [...new Set([...globalCheck.emailsOf(check.badProxy), ...globalCheck.emailsOf(check.notOk)])];
+  const failed = new Set(result.failed);
+  const trusted = readable('badProxy') && readable('notOk') && readable('ok');
+  // Without all three files nothing is marked done: a failed email could look like a success.
+  const ok = trusted ? [...new Set(globalCheck.emailsOf(check.ok))].filter((email) => !failed.has(email)) : [];
+  result.ok = ok.length;
+  result.state = trusted ? 'done' : 'unchecked';
+  markDone(q, item.number, ok);
+  next(q);
 }
 
 function endQueue(q, phase, message) {
@@ -581,71 +548,10 @@ function endQueue(q, phase, message) {
   host.notify(`Queue ${q.workertag} ${phase === 'done' ? 'finished' : phase}`, message);
 }
 
-// The user's answer while a queue is paused: ignore | removeBad | removeNotOk | removeBoth | cancel
-// auto = true when the 10 minutes ran out and the default (ignore) is taken.
-async function decide(tag, choice, auto) {
-  const q = stateOf(tag);
-  if (!q || q.phase !== 'waiting' || busyDecision.has(tag)) return;
-  busyDecision.add(tag);
-  render();
-  try {
-    const step = q.steps[q.index];
-    if (choice === 'cancel') {
-      const confirmed = await host.confirm({
-        title: `Cancel the whole queue for ${q.workertag}?`,
-        message: 'The remaining actions will not run. Nothing is changed in your sub lists.',
-        confirmLabel: 'Cancel queue',
-        cancelLabel: 'Keep waiting',
-        kind: 'danger',
-        danger: true
-      });
-      if (!confirmed || q.phase !== 'waiting') return;
-      step.decision = 'cancel';
-      endQueue(q, 'cancelled', `${label(q)} cancelled.`);
-      return;
-    }
-
-    let removedNow = 0;
-    if (choice !== 'ignore') {
-      const entry = host.log.get(q.waitingLogId);
-      if (!entry || !entry.check) {
-        setMessage(tag, 'The global check of this step is no longer in the action log, so nothing can be removed. Choose "Ignore and continue" or cancel the queue.', true);
-        return;
-      }
-      const removed = new Set(q.removed);
-      const take = (key) => globalCheck.emailsOf(entry.check[key]).forEach((email) => {
-        if (!removed.has(email)) { removed.add(email); removedNow += 1; }
-      });
-      if (choice === 'removeBad' || choice === 'removeBoth') take('badProxy');
-      if (choice === 'removeNotOk' || choice === 'removeBoth') take('notOk');
-      q.removed = [...removed];
-    }
-    step.decision = choice;
-    step.removed = removedNow;
-    if (auto) step.auto = true;
-    setMessage(tag, '');
-    if (auto) {
-      const text = `${label(q)}: no decision in 10 minutes, so it continued with "Ignore and continue". Nothing was removed.`;
-      notifications.add({ level: 'info', title: `Queue ${q.workertag} continued automatically`, message: text, link: 'remote' });
-    }
-    host.setStatus(choice === 'ignore'
-      ? (auto ? `${label(q)}: continuing automatically with the next action. Nothing was removed.` : `${label(q)}: continuing with the next action. Nothing was removed.`)
-      : `${label(q)}: removed ${plural(removedNow, 'email')} from _MAILS and continuing with the next action.`);
-    advance(q);
-  } finally {
-    busyDecision.delete(tag);
-    render();
-  }
-}
-
 // "Cancel queue": stops the running action and does not start the next ones.
 async function cancel(tag) {
   const q = stateOf(tag);
   if (!q || !ACTIVE.has(q.phase)) return;
-  if (q.phase === 'waiting') {
-    await decide(tag, 'cancel');
-    return;
-  }
   const confirmed = await host.confirm({
     title: `Cancel the whole queue for ${q.workertag}?`,
     message: 'The running action is cancelled and the remaining actions will not run.',
@@ -677,18 +583,19 @@ async function resume() {
   }
   queues = {};
   list.forEach((q) => { queues[q.workertag] = q; });
+  // Queues saved by the older version have no pipeline fields.
+  list.forEach((q) => {
+    q.stage = q.stage || 'main';
+    q.retries = q.retries || [];
+    q.steps = q.steps.map((step) => step && { failed: [], ok: 0, state: 'done', ...step });
+    if (q.phase === 'waiting') { q.phase = 'starting'; q.index += 1; q.stepStartedAt = new Date().toISOString(); }
+  });
   render();
-  if (list.some((q) => q.phase === 'waiting')) ensureDecisionTimer();
   for (const q of list) await resumeOne(q);
   return true;
 }
 
 async function resumeOne(q) {
-  if (q.phase === 'waiting') {
-    const entry = host.log.get(q.waitingLogId);
-    if (entry && host.isViewing(q.workertag)) host.showCheck(entry, { scroll: false });
-    return;
-  }
   if (q.phase === 'running') {
     const entry = host.log.get(q.currentLogId);
     if (!entry) {
@@ -701,7 +608,7 @@ async function resumeOne(q) {
     // Otherwise remoteSetupAction.resume() follows the job and calls onStepEnded when it ends.
     return;
   }
-  const started = host.logEntries().find((entry) => entry.queueId === q.id && entry.queueStep === q.index + 1);
+  const started = host.logEntries().find((entry) => entry.queueId === q.id && entry.queueStep === q.index + 1 && entry.startedAt >= (q.stepStartedAt || ''));
   if (started) {
     q.currentLogId = started.id;
     q.phase = 'running';
@@ -709,6 +616,7 @@ async function resumeOne(q) {
     render();
     return;
   }
+  if (!resultsOf(q)[q.index]) { await runStep(q); return; }
   endQueue(q, 'failed', `${label(q)} stopped: the app was closed while it moved to the next action. Start the queue again.`);
 }
 
@@ -725,31 +633,6 @@ const PHASES = {
 
 function pill(text, cssClass) {
   return el('span', `ra-pill ra-pill-${cssClass}`, text);
-}
-
-// [label, css class, result text] for one row of a table.
-function rowState(q, index) {
-  if (!q) return ['', '', ''];
-  const step = q.steps[index];
-  let text;
-  let css;
-  if (index < q.index || (index === q.index && !ACTIVE.has(q.phase))) {
-    if (!step) return ['not run', 'pending', ''];
-    text = step.status === 'finished' ? 'finished' : step.status.replace(/_/g, ' ');
-    css = step.status;
-  } else if (index === q.index) {
-    [text, css] = PHASES[q.phase];
-  } else {
-    return [ACTIVE.has(q.phase) ? 'waiting' : 'not run', 'pending', ''];
-  }
-  const parts = [];
-  if (step && step.status === 'finished') {
-    parts.push(`Not OK ${step.notOk} · Bad proxy ${step.badProxy}`);
-    if (step.decision === 'ignore') parts.push(step.auto ? 'ignored automatically' : 'ignored');
-    else if (step.decision && step.decision.startsWith('remove')) parts.push(`removed ${plural(step.removed || 0, 'email')}`);
-    else if (step.decision === 'cancel') parts.push('queue cancelled');
-  }
-  return [text, css, parts.join(' · ')];
 }
 
 function button(text, className, onClick, title) {
@@ -772,14 +655,11 @@ function buildTable(tag, q) {
   const table = el('table', 'ra-table');
   const head = el('thead');
   const headRow = el('tr');
-  ['Step', 'Action', 'Loops', 'Status', 'Result', ''].forEach((text) => headRow.append(el('th', '', text)));
+  ['Step', 'Action', 'Loops', ''].forEach((text) => headRow.append(el('th', '', text)));
   head.append(headRow);
   const body = el('tbody');
   items.forEach((item, index) => {
     const row = el('tr');
-    const statusCell = el('td');
-    const [text, css, result] = rowState(q, index);
-    if (q) statusCell.append(pill(text, css));
     const controls = el('td', 'ra-log-buttons');
     if (!q) {
       controls.append(
@@ -789,7 +669,7 @@ function buildTable(tag, q) {
       );
     }
     row.append(el('td', '', String(index + 1)), el('td', '', `${item.name} (#${item.number})`), el('td', '', String(item.loops)),
-      statusCell, el('td', '', result), controls);
+      controls);
     body.append(row);
   });
   table.append(head, body);
@@ -872,49 +752,56 @@ function buildLists(tag, q, draft) {
   return { field, summary };
 }
 
-function buildDecision(tag, q) {
-  const box = el('div', 'ra-decision-inline');
-  box.setAttribute('role', 'alert');
-  const item = q.items[q.index];
-  const next = q.items[q.index + 1];
-  const step = q.steps[q.index] || {};
-  const bad = step.badProxy || 0;
-  const notOk = step.notOk || 0;
-  const entry = host.log.get(q.waitingLogId);
-  const both = new Set([
-    ...globalCheck.emailsOf(entry && entry.check && entry.check.badProxy),
-    ...globalCheck.emailsOf(entry && entry.check && entry.check.notOk)
-  ]).size;
+function buildPipeline(q) {
+  const box = el('div');
+  const wrap = el('div', 'pl-wrap');
+  // As many steps per row as fit, so the pipeline never scrolls sideways.
+  const width = (container && container.clientWidth) || 700;
+  wrap.append(...pipeline.draw(q, Math.max(2, Math.floor((width - 40) / 172) - 1)));
+  box.append(wrap);
+  if (ACTIVE.has(q.phase)) {
+    const progress = el('div', 'lp-box');
+    const update = () => {
+      const result = resultsOf(q)[q.index];
+      if (!result || q.phase !== 'running') return;
+      liveProgress.paint(progress, host.getListsByIds(q.listIds), result, setup.logLines(q.workertag));
+      saveState();
+    };
+    update();
+    // Stops by itself when the section is drawn again.
+    const timer = setInterval(() => { if (progress.isConnected) update(); else clearInterval(timer); }, 2000);
+    box.append(progress);
+    return box;
+  }
+  const results = [...q.steps, ...q.retries].filter(Boolean);
+  const sum = (key) => results.reduce((total, result) => total + (result[key] || 0), 0);
+  const failing = pipeline.stillFailing(q);
+  const count = failing.reduce((total, row) => total + row.emails.length, 0);
+  box.append(el('h3', 'ra-subtitle', 'Final report'), el('p', 'ra-hint', `${sum('ok')} OK, ${sum('skipped')} skipped as already done, ${count} still failing (counted per action).`));
+  if (count) {
+    const text = failing.map((row) => `# ${row.item.name} (#${row.item.number})\n${row.emails.join('\n')}`).join('\n');
+    box.append(el('pre', 'ra-raw', text), button('Copy still failing', 'button-quiet', () => { ipcRenderer.invoke('clipboard:write', text); }));
+  }
+  return box;
+}
 
-  box.append(el('strong', '', `Paused after ${item.name} (#${item.number}). Your decision is needed.`));
-  const found = [];
-  if (notOk) found.push(`${notOk} in Not OK`);
-  if (bad) found.push(`${bad} in Bad proxy`);
-  let text = found.length ? `The global check found ${found.join(' and ')}. ` : '';
-  if (step.unreadable && step.unreadable.length) text += `The worker's ${step.unreadable.join(', ')} file could not be read or compared. `;
-  text += `The next action is ${next.name} (#${next.number}), step ${q.index + 2} of ${q.items.length}.`;
-  box.append(el('p', 'ra-hint', text));
-  const left = (q.decisionDeadline || (Date.now() + DECISION_TIMEOUT_MS)) - Date.now();
-  box.append(el('p', 'ra-hint ra-countdown', countdownText(left)));
-
-  const buttons = el('div', 'ra-decision-buttons');
-  const busy = busyDecision.has(tag);
-  const add = (labelText, className, choice, title) => {
-    const node = button(labelText, className, () => { decide(tag, choice).catch((error) => setMessage(tag, error.message, true)); }, title);
-    node.disabled = busy;
-    buttons.append(node);
-  };
-  add('Ignore and continue', 'button-primary', 'ignore', 'Run the next action with the same emails.');
-  const removeNote = 'The emails are left out of the _MAILS file for the next actions. They stay in your sub lists.';
-  if (bad) add(`Remove Bad proxy (${bad}) and continue`, '', 'removeBad', removeNote);
-  if (notOk) add(`Remove Not OK (${notOk}) and continue`, '', 'removeNotOk', removeNote);
-  if (bad && notOk) add(`Remove both (${both}) and continue`, '', 'removeBoth', removeNote);
-  buttons.append(button('Show global check', 'button-quiet', () => {
-    host.viewWorker(tag);
-    if (entry) host.showCheck(entry);
+function trackerTools(tag, draft) {
+  const box = el('div', 'ra-head-tools');
+  const toggle = el('label', 'ra-notify');
+  const check = document.createElement('input');
+  check.type = 'checkbox';
+  check.checked = Boolean(draft.skipDone);
+  check.addEventListener('change', () => { draft.skipDone = check.checked; saveDraft(); });
+  toggle.append(check, 'Skip emails already done');
+  box.append(toggle, button('Reset done marks', 'button-quiet', async () => {
+    const ok = await host.confirm({ title: 'Reset done marks?', message: 'The queue\'s actions can run again on the emails of the ticked sub lists.', confirmLabel: 'Reset', kind: 'question' });
+    if (!ok) return;
+    host.getListsByIds(draft.listIds).forEach((list) => list.emails.forEach((record) => {
+      draft.items.forEach((item) => { if (record.done_actions) delete record.done_actions[item.number]; });
+    }));
+    host.dataChanged();
+    setMessage(tag, 'Done marks reset.');
   }));
-  add('Cancel the queue', 'button-danger', 'cancel', 'Stop here. The remaining actions do not run.');
-  box.append(buttons);
   return box;
 }
 
@@ -928,19 +815,19 @@ function buildSection(tag) {
   const heading = el('div', 'panel-heading');
   const title = el('div');
   title.append(el('h2', '', `Action queue · ${tag}`),
-    el('p', 'panel-hint', 'Runs its actions one after another on this worker, on the sub lists ticked below. It pauses when an action leaves emails in Not OK or Bad proxy.'));
+    el('p', 'panel-hint', 'Runs its actions one after another on this worker, on the sub lists ticked below. Emails in Not OK or Bad proxy are retried once at the end.'));
   const tools = el('div', 'ra-head-tools');
   if (q) {
     const [text, css] = PHASES[q.phase];
-    tools.append(pill(text, css));
+    tools.append(pill(q.stage === 'retry' && active ? 'retrying' : text, css));
   }
   if (active) tools.append(button('Cancel queue', 'button-danger', () => { cancel(tag).catch((error) => setMessage(tag, error.message, true)); }));
   heading.append(title, tools);
   root.append(heading);
 
   const lists = buildLists(tag, q, draft);
-  root.append(lists.field, buildTable(tag, q));
-  if (q && q.phase === 'waiting') root.append(buildDecision(tag, q));
+  if (q) root.append(buildPipeline(q), lists.field);
+  else root.append(lists.field, buildTable(tag, q), trackerTools(tag, draft));
 
   const actions = el('div', 'panel-actions');
   if (!active) {
@@ -984,8 +871,7 @@ function render() {
 // What a worker's tab shows: { text, kind } with kind '' | 'ready' | 'running' | 'waiting' | 'done'.
 function tabInfo(tag) {
   const q = stateOf(tag);
-  if (q && q.phase === 'waiting') return { text: 'Decision needed', kind: 'waiting' };
-  if (q && ACTIVE.has(q.phase)) return { text: `Queue ${Math.min(q.index + 1, q.items.length)}/${q.items.length}`, kind: 'running' };
+  if (q && ACTIVE.has(q.phase)) return { text: q.stage === 'retry' ? 'Retrying' : `Queue ${q.index + 1}/${q.items.length}`, kind: 'running' };
   if (setup.isActive(tag)) return { text: 'Running', kind: 'running' };
   if (q) return { text: (PHASES[q.phase] || ['Finished'])[0], kind: 'done' };
   const queued = draftOf(tag).items.length;
