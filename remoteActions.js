@@ -1001,6 +1001,7 @@ async function viewSavedJob(workertag, jobId) {
 function init(options) {
   ctx = { ...ctx, ...options };
   remoteSetupAction.init({
+    onCheck: (entry) => { if (ctx.onGlobalCheck) ctx.onGlobalCheck(entry); },
     confirm: (dialog) => ctx.confirm(dialog),
     setStatus: (message, isError) => ctx.setStatus(message, isError),
     notify: (title, body, force) => notifyDesktop(title, body, force),
@@ -1013,6 +1014,7 @@ function init(options) {
     log: actionLog
   });
   remoteQueue.init({
+    dataChanged: () => { if (ctx.dataChanged) ctx.dataChanged(); },
     confirm: (dialog) => ctx.confirm(dialog),
     setStatus: (message, isError) => ctx.setStatus(message, isError),
     notify: (title, body, force) => notifyDesktop(title, body, force),
@@ -1067,4 +1069,7 @@ async function show() {
   loadHistory();
 }
 
-module.exports = { init, show };
+// Used by the Main page: _MAILS must not be replaced while an action or queue is running on that worker.
+const isWorkerBusy = (tag) => remoteSetupAction.isActive(tag) || remoteQueue.isActive(tag);
+
+module.exports = { init, show, isWorkerBusy };

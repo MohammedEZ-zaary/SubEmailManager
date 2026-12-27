@@ -25,6 +25,8 @@ const badDataPath = path.join(dataDir, 'badRecords.json');
 require('./remoteServer').register(ipcMain, dataDir);
 // Custom actions and the log of finished actions (remoteActionsData.json).
 require('./remoteActionsStore').register(ipcMain, dataDir);
+// Proxies page: health history, spare pool and replacements (proxyData.json).
+require('./proxyStore').register(ipcMain, dataDir);
 
 function createWindow() {
   // The built .exe already carries its icon (build/icon.ico); this sets it for `npm start` too.
@@ -215,34 +217,55 @@ ipcMain.handle('data:export-excel', async (_event, list) => {
   return { canceled: false, filePath: result.filePath };
 });
 
-ipcMain.handle('data:save', async (_event, content) => {
+// Export / Import: one backup file that holds every data file of the app.
+const BACKUP_FORMAT = 'email-sub-manager-backup';
+const BACKUP_FILES = ['data.json', 'badRecords.json', 'remoteServerConfigData.json', 'remoteActionsData.json', 'proxyData.json'];
+
+function parseFile(name, text) {
+  try {
+    return JSON.parse(stripBom(text));
+  } catch (error) {
+    throw new Error(`${name} is not valid JSON: ${error.message}`);
+  }
+}
+
+ipcMain.handle('data:save', async (_event, content, badContent) => {
   if (typeof content !== 'string') throw new Error('No JSON content was provided.');
-  const data = JSON.parse(content);
-  validateDataFile(data);
+  // Main and Bad Records come from the window (newer than the disk); the rest are read from the data folder.
+  const current = { 'data.json': content, 'badRecords.json': badContent };
+  const files = {};
+  for (const name of BACKUP_FILES) {
+    const text = typeof current[name] === 'string' ? current[name] : await readIfExists(path.join(dataDir, name));
+    if (text !== null && text.trim() !== '') files[name] = parseFile(name, text);
+  }
+  validateDataFile(files['data.json']);
 
   const result = await dialog.showSaveDialog(mainWindow, {
-    title: 'Save subscription data',
-    defaultPath: 'email-subscriptions.json',
+    title: 'Export all data',
+    defaultPath: 'email-sub-manager-backup.json',
     filters: [{ name: 'JSON files', extensions: ['json'] }]
   });
   if (result.canceled || !result.filePath) return { canceled: true };
 
   const targetPath = path.resolve(result.filePath);
-  const schemaPath = path.resolve(__dirname, 'example-data-schema.json');
-  if (targetPath.toLowerCase() === schemaPath.toLowerCase()) {
+  if (sameFile(targetPath, path.join(__dirname, 'example-data-schema.json'))) {
     throw new Error('The example-data-schema.json file is read-only. Choose a different file name.');
+  }
+  if (BACKUP_FILES.some((name) => sameFile(targetPath, path.join(dataDir, name)))) {
+    throw new Error('That is one of the app\'s own data files. Save the backup under another name or folder.');
   }
   if (path.extname(targetPath).toLowerCase() !== '.json') {
     throw new Error('Choose a file name ending in .json.');
   }
 
-  await fs.promises.writeFile(targetPath, `${JSON.stringify(data, null, 2)}\n`, 'utf8');
-  return { canceled: false, filePath: targetPath };
+  const backup = { format: BACKUP_FORMAT, exportedAt: new Date().toISOString(), files };
+  await fs.promises.writeFile(targetPath, `${JSON.stringify(backup, null, 2)}\n`, 'utf8');
+  return { canceled: false, filePath: targetPath, names: Object.keys(files) };
 });
 
 ipcMain.handle('data:open', async () => {
   const result = await dialog.showOpenDialog(mainWindow, {
-    title: 'Open subscription data',
+    title: 'Import data',
     properties: ['openFile'],
     filters: [{ name: 'JSON files', extensions: ['json'] }]
   });
@@ -250,9 +273,28 @@ ipcMain.handle('data:open', async () => {
 
   const filePath = result.filePaths[0];
   const content = await fs.promises.readFile(filePath, 'utf8');
-  const data = JSON.parse(content);
-  validateDataFile(data);
-  return { canceled: false, filePath, content };
+  const data = parseFile(filePath, content);
+  // An older export (only data.json) is opened by the window as before.
+  if (!data || data.format !== BACKUP_FORMAT) {
+    validateDataFile(data);
+    return { canceled: false, filePath, content: stripBom(content) };
+  }
+
+  // A full backup: check everything first, keep a copy of the current files, then replace them.
+  const files = data.files || {};
+  const names = BACKUP_FILES.filter((name) => files[name] && typeof files[name] === 'object');
+  validateDataFile(files['data.json']);
+  if (files['badRecords.json']) validateDataFile(files['badRecords.json']);
+  const safetyDir = path.join(dataDir, `before-import-${Date.now()}`);
+  await fs.promises.mkdir(safetyDir, { recursive: true });
+  for (const name of BACKUP_FILES) {
+    const text = await readIfExists(path.join(dataDir, name));
+    if (text !== null) await fs.promises.writeFile(path.join(safetyDir, name), text, 'utf8');
+  }
+  for (const name of names) {
+    await fs.promises.writeFile(path.join(dataDir, name), `${JSON.stringify(files[name], null, 2)}\n`, 'utf8');
+  }
+  return { canceled: false, filePath, restored: names };
 });
 
 // This method will be called when Electron has finished initialization

@@ -3,6 +3,8 @@ const dataUtils = require('./data-utils');
 const remoteServerSettings = require('./remoteServerSettings');
 const remoteActions = require('./remoteActions');
 const notifications = require('./notifications');
+const proxyManager = require('./proxyManager');
+const insights = require('./insights');
 
 const actionGroups = [
   { key: 'day_one_actions', label: 'Day one' },
@@ -159,7 +161,19 @@ remoteActions.init({
   container: byId('remoteView'),
   getLists: () => mainData.all_sub_lists.map((list) => ({ id: list.id, name: list.name, tag: list.tag, emails: emailsFor(list) })),
   setStatus,
-  confirm: (options) => askConfirm(options)
+  confirm: (options) => askConfirm(options),
+  // The queue writes done marks on the email records, so the app redraws and saves.
+  dataChanged: () => render(),
+  // Every global check also feeds the proxy health of the Proxies page.
+  onGlobalCheck: (entry) => { proxyManager.recordCheck(entry).catch(() => {}); }
+});
+// Proxies page (proxyManager.js). The emails are edited in place by a replacement, so the app redraws and saves.
+proxyManager.init({
+  container: byId('proxyView'),
+  getLists: () => mainData.all_sub_lists.map((list) => ({ id: list.id, name: list.name, tag: list.tag, emails: emailsFor(list) })),
+  setStatus,
+  confirm: (options) => askConfirm(options),
+  dataChanged: () => render()
 });
 // The bell in the top bar. "Open" on a notification takes the user to the section it belongs to.
 notifications.init({
@@ -374,6 +388,9 @@ function syncDataset() {
   editingEmailId = null;
   byId('recordFilter').value = '';
   changedFilter.clear();
+  byId('badDatePreset').value = '';
+  byId('badDateFrom').value = '';
+  byId('badDateTo').value = '';
   selectedRecordIds.clear();
   ['newListPanel', 'emailForm', 'updateRecordsForm', 'assignProxiesForm', 'removeRecordsForm', 'moveEmailForm', 'bulkEditForm', 'emailHistoryPanel'].forEach((id) => { byId(id).hidden = true; });
 }
@@ -525,6 +542,7 @@ function render() {
   byId('settingsView').hidden = activeSection !== 'settings';
   byId('workflowView').hidden = activeSection !== 'workflow';
   byId('remoteView').hidden = activeSection !== 'remote';
+  byId('proxyView').hidden = activeSection !== 'proxies';
 
   const list = currentList();
   byId('welcomePanel').hidden = appData.all_sub_lists.length > 0;
@@ -533,6 +551,12 @@ function render() {
     byId('pageTitle').textContent = 'Remote Actions';
     byId('pageSubtitle').textContent = 'Run actions on your remote workers.';
     remoteActions.show();
+    return;
+  }
+  if (activeSection === 'proxies') {
+    byId('pageTitle').textContent = 'Proxies';
+    byId('pageSubtitle').textContent = 'See which proxies your emails use, which ones fail, and replace them.';
+    proxyManager.show();
     return;
   }
   if (activeSection === 'workflow') {
@@ -544,6 +568,7 @@ function render() {
   if (activeSection === 'insights') {
     byId('pageTitle').textContent = 'Insights';
     byId('pageSubtitle').textContent = 'Summary of your subscription lists.';
+    insights.render(byId('insightsExtra'), { mainLists: mainData.all_sub_lists, badLists: badData.all_sub_lists, open: openFromInsights });
     renderInsightsChart();
     return;
   }
@@ -591,6 +616,18 @@ function scheduleAutosave() {
       setStatus(`Could not save local data: ${error.message}`, true);
     }
   }, 350);
+}
+
+// Opens a sub list (Main or Bad Records) from Insights, filtered to one email when given.
+function openFromInsights(section, list, email) {
+  activeSection = section;
+  render(); // switches the dataset, which resets the filters
+  selectedListId = list.id;
+  expandedListTags.add(list.tag.trim() || 'Untagged');
+  selectedRecordIds.clear();
+  changedFilter.clear();
+  byId('recordFilter').value = email || '';
+  render();
 }
 
 function renderStats() {
@@ -686,7 +723,9 @@ function renderListNav() {
   byId('listsCount').textContent = String(appData.all_sub_lists.length);
   const searchTerm = byId('listSearch').value.trim().toLowerCase();
   const groups = new Map();
+  const dateRange = badDateRange();
   appData.all_sub_lists.forEach((list) => {
+    if (dateRange && !emailsFor(list).some((record) => inBadDateRange(record, list, dateRange))) return;
     if (searchTerm) {
       const listMatches = [list.name, list.tag].some((value) => String(value || '').toLowerCase().includes(searchTerm));
       const recordMatches = emailsFor(list).some((email) => listSearchFields.some((field) => String(email[field] || '').toLowerCase().includes(searchTerm)));
@@ -700,19 +739,19 @@ function renderListNav() {
   if (groups.size === 0) {
     const empty = document.createElement('div');
     empty.className = 'list-nav-empty';
-    empty.textContent = searchTerm ? 'No matching lists or records.' : (showActiveOnly && datasetKey !== 'bad' ? 'No active sub lists. Press the star next to a list to mark it active.' : 'No subscription lists yet.');
+    empty.textContent = dateRange ? 'No bad records on these dates.' : searchTerm ? 'No matching lists or records.' : (showActiveOnly && datasetKey !== 'bad' ? 'No active sub lists. Press the star next to a list to mark it active.' : 'No subscription lists yet.');
     nav.appendChild(empty);
     return;
   }
   groups.forEach((lists, label) => {
     const group = document.createElement('div');
     group.className = 'list-nav-group';
-    const expanded = Boolean(searchTerm) || expandedListTags.has(label);
+    const expanded = Boolean(searchTerm || dateRange) || expandedListTags.has(label);
     const heading = document.createElement('button');
     heading.type = 'button';
     heading.className = 'list-nav-group-toggle';
     heading.setAttribute('aria-expanded', String(expanded));
-    heading.disabled = Boolean(searchTerm);
+    heading.disabled = Boolean(searchTerm || dateRange);
     const tagName = document.createElement('span');
     tagName.className = 'list-nav-group-label';
     appendHighlightedText(tagName, label, searchTerm);
@@ -804,6 +843,16 @@ function renderEmailTable(list) {
   byId('recordCount').textContent = filtersActive()
     ? `${visibleEmails.length} of ${emails.length}`
     : `${emails.length} record${emails.length === 1 ? '' : 's'}`;
+  const dateRange = badDateRange();
+  if (dateRange) {
+    const total = appData.all_sub_lists.reduce((sum, item) => sum + emailsFor(item).filter((record) => inBadDateRange(record, item, dateRange)).length, 0);
+    byId('recordCount').textContent += ` · ${total} on these dates in all lists`;
+  }
+  const preset = byId('badDatePreset').value;
+  byId('badDateFilter').hidden = datasetKey !== 'bad';
+  byId('badDateFrom').hidden = preset !== 'day' && preset !== 'range';
+  byId('badDateTo').hidden = preset !== 'range';
+  renderLoadMails();
   byId('toggleSecretsBtn').textContent = showSecrets ? 'Hide secrets' : 'Show secrets';
   byId('toggleSecretsBtn').setAttribute('aria-pressed', String(showSecrets));
   const rawDataView = byId('rawDataView');
@@ -1645,6 +1694,120 @@ byId('recordFilter').addEventListener('input', () => {
   if (list) renderEmailTable(list);
 });
 
+// Bad Records date filter. If the open list has nothing on those dates, the first list that has is opened.
+['badDatePreset', 'badDateFrom', 'badDateTo'].forEach((id) => byId(id).addEventListener('change', () => {
+  const range = badDateRange();
+  const has = (list) => emailsFor(list).some((record) => inBadDateRange(record, list, range));
+  const open = currentList();
+  if (range && open && !has(open)) {
+    const match = appData.all_sub_lists.find(has);
+    if (match) {
+      selectedListId = match.id;
+      selectedRecordIds.clear();
+    }
+  }
+  render();
+}));
+
+// Export > Load in _MAILS file: one entry per saved worker (Main only).
+let mailWorkers = [];
+
+// Selected records, otherwise the ticked sub lists, otherwise the open sub list (with its filters).
+function mailRecords(list) {
+  const selected = selectedRecords(list);
+  return selected.length > 0 ? selected : exportRecords(list).records;
+}
+
+function renderLoadMails() {
+  const box = byId('loadMailsItems');
+  box.replaceChildren();
+  const list = currentList();
+  if (datasetKey === 'bad' || !list) return;
+  const count = mailRecords(list).length;
+  box.appendChild(Object.assign(document.createElement('div'), { className: 'menu-divider' }));
+  (mailWorkers.length ? mailWorkers : ['']).forEach((tag) => {
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = 'menu-item';
+    item.textContent = `Load in _MAILS file${mailWorkers.length > 1 ? ` on ${tag}` : ''} (${count})`;
+    item.disabled = count === 0;
+    item.addEventListener('click', () => loadInMails(tag));
+    box.appendChild(item);
+  });
+}
+
+async function refreshMailWorkers() {
+  const reply = await ipcRenderer.invoke('remote:get-config');
+  if (!reply.ok) {
+    setStatus(reply.error || 'Could not read the saved workers.', true);
+    return;
+  }
+  mailWorkers = reply.servers.map((server) => server.workertag);
+  renderLoadMails();
+}
+
+async function loadInMails(workertag) {
+  const list = currentList();
+  if (!list) return;
+  const records = mailRecords(list);
+  if (!workertag) {
+    setStatus('No worker is saved. Add one in Settings > Remote Server Settings.', true);
+    return;
+  }
+  const busy = () => remoteActions.isWorkerBusy(workertag);
+  const busyMessage = `An action is running on ${workertag}, so its _MAILS file was not changed.`;
+  if (busy()) {
+    setStatus(busyMessage, true);
+    return;
+  }
+  const count = `${records.length} record${records.length === 1 ? '' : 's'}`;
+  const confirmed = await askConfirm({
+    title: `Load into _MAILS on ${workertag}?`,
+    message: `The _MAILS file on ${workertag} will be replaced with ${count}.`,
+    confirmLabel: 'Load'
+  });
+  if (!confirmed) return;
+  if (busy()) {
+    setStatus(busyMessage, true);
+    return;
+  }
+  try {
+    const reply = await ipcRenderer.invoke('remote:write-mails', { workertag, text: dataUtils.formatRawCopyData(records) });
+    if (!reply.ok) throw new Error(reply.error || 'The worker did not save the mail file.');
+    setStatus(`Loaded ${count} into _MAILS on ${workertag}.`);
+  } catch (error) {
+    setStatus(`Could not load _MAILS: ${error.message}`, true);
+  }
+}
+
+byId('loadMailsItems').closest('details').addEventListener('toggle', (event) => {
+  if (event.target.open) refreshMailWorkers();
+});
+
+// Left menu: collapse to icons only, for small screens (button or Ctrl+B). The choice is remembered.
+function setNavCollapsed(collapsed) {
+  document.querySelector('.app-shell').classList.toggle('is-nav-collapsed', collapsed);
+  const toggle = byId('navToggle');
+  toggle.textContent = collapsed ? '»' : '« Collapse menu';
+  toggle.title = collapsed ? 'Show menu and lists (Ctrl+B)' : 'Collapse menu (Ctrl+B)';
+  toggle.setAttribute('aria-label', toggle.title);
+  toggle.setAttribute('aria-expanded', String(!collapsed));
+  document.querySelectorAll('[data-app-section]').forEach((item) => {
+    const name = item.querySelector('.nav-text');
+    if (name) item.title = collapsed ? name.textContent : '';
+  });
+  try { localStorage.setItem('navCollapsed', collapsed ? '1' : ''); } catch (error) { /* only a convenience */ }
+}
+const navCollapsed = () => document.querySelector('.app-shell').classList.contains('is-nav-collapsed');
+byId('navToggle').addEventListener('click', () => setNavCollapsed(!navCollapsed()));
+document.addEventListener('keydown', (event) => {
+  if ((event.ctrlKey || event.metaKey) && event.code === 'KeyB') {
+    event.preventDefault();
+    setNavCollapsed(!navCollapsed());
+  }
+});
+setNavCollapsed((() => { try { return localStorage.getItem('navCollapsed') === '1'; } catch (error) { return false; } })());
+
 // Dropdown menus close when clicking elsewhere or choosing an item.
 document.addEventListener('click', (event) => {
   document.querySelectorAll('details.menu[open]').forEach((menu) => {
@@ -1944,8 +2107,8 @@ byId('exportExcelBtn').addEventListener('click', async () => {
 });
 byId('saveBtn').addEventListener('click', async () => {
   try {
-    const response = await ipcRenderer.invoke('data:save', JSON.stringify(exportData()));
-    if (!response.canceled) setStatus(`Saved subscription data to ${response.filePath}.`);
+    const response = await ipcRenderer.invoke('data:save', JSON.stringify(exportData(mainData)), badPersistenceReady ? JSON.stringify(exportBadData()) : null);
+    if (!response.canceled) setStatus(`Exported ${response.names.join(', ')} to ${response.filePath}.`);
   } catch (error) {
     setStatus(`Could not save JSON: ${error.message}`, true);
   }
@@ -1955,7 +2118,7 @@ byId('loadBtn').addEventListener('click', async () => {
     if (appData.all_sub_lists.length > 0) {
       const confirmed = await askConfirm({
         title: 'Replace current data?',
-        message: 'Importing a file replaces all lists currently in the app, and the autosaved data.json is overwritten. Export a backup first if you need one.',
+        message: 'Importing a full backup replaces your lists, bad records, workers, actions and proxy data, then reloads the app. Do not import while an action is running. An older data.json export replaces only your lists.',
         confirmLabel: 'Choose file…',
         kind: 'danger',
         danger: true
@@ -1964,6 +2127,12 @@ byId('loadBtn').addEventListener('click', async () => {
     }
     const response = await ipcRenderer.invoke('data:open');
     if (response.canceled) return;
+    // A full backup is already on disk: reload so every page reads the new files.
+    if (response.restored) {
+      clearTimeout(autosaveTimer);
+      window.location.reload();
+      return;
+    }
     appData = normalizeData(JSON.parse(response.content));
     mainData = appData;
     const seededActions = initializeActionLibrary();
@@ -2218,26 +2387,61 @@ byId('newActionListBtn').addEventListener('click', createActionList);
 // ---- Record filters, selection, hover details ----
 const fieldLabels = Object.fromEntries(dataUtils.getEmailColumns());
 
+// Bad Records: the days (YYYY-MM-DD, local time) chosen in the date filter, or null for any date.
+function badDateRange() {
+  const preset = byId('badDatePreset').value;
+  if (datasetKey !== 'bad' || !preset) return null;
+  const daysAgo = (count) => {
+    const date = new Date();
+    date.setDate(date.getDate() - count);
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+  };
+  if (preset === 'today') return { from: daysAgo(0), to: daysAgo(0) };
+  if (preset === 'yesterday') return { from: daysAgo(1), to: daysAgo(1) };
+  if (preset === 'week') return { from: daysAgo(6), to: daysAgo(0) };
+  if (preset === 'month') return { from: daysAgo(29), to: daysAgo(0) };
+  const from = byId('badDateFrom').value;
+  if (preset === 'day') return from ? { from, to: from } : null;
+  const to = byId('badDateTo').value;
+  return from || to ? { from, to } : null;
+}
+
+// Older bad records have no moved_to_bad_at, so their list's last edit date is used (as in Insights).
+function inBadDateRange(record, list, range) {
+  if (!range) return true;
+  const day = trendDay(record.moved_to_bad_at) || trendDay(list.last_edit_date);
+  return Boolean(day) && (!range.from || day >= range.from) && (!range.to || day <= range.to);
+}
+
+function matchesChangedFilter(email) {
+  if (changedFilter.size === 0) return true;
+  const history = Array.isArray(email.change_history) ? email.change_history : [];
+  if (changedFilter.has('never')) return history.length === 0;
+  const fields = new Set(history.map((change) => change.field));
+  const keys = [...changedFilter];
+  const wanted = keys.filter((key) => !key.startsWith('not:'));
+  // "changed" boxes: any of them. "not changed" boxes: all of them.
+  return (wanted.length === 0 || wanted.some((key) => fields.has(key)))
+    && keys.filter((key) => key.startsWith('not:')).every((key) => !fields.has(key.slice(4)));
+}
+
 function visibleRecords(list) {
   const term = byId('recordFilter').value.trim().toLowerCase();
+  const range = badDateRange();
   return emailsFor(list).filter((email) => {
     if (term && !recordFilterFields.some((field) => String(email[field] || '').toLowerCase().includes(term))) return false;
-    if (changedFilter.size > 0) {
-      const history = Array.isArray(email.change_history) ? email.change_history : [];
-      if (changedFilter.has('never')) return history.length === 0;
-      return history.some((change) => changedFilter.has(change.field));
-    }
-    return true;
+    return inBadDateRange(email, list, range) && matchesChangedFilter(email);
   });
 }
-const filtersActive = () => Boolean(byId('recordFilter').value.trim()) || changedFilter.size > 0;
+const filtersActive = () => Boolean(byId('recordFilter').value.trim()) || changedFilter.size > 0 || Boolean(badDateRange());
 
 // What Export copies: every record of the sub lists ticked in the sidebar, otherwise the selected records,
 // otherwise whatever passes the filters, otherwise everything.
 function exportRecords(list) {
   const pickedLists = pickedExportLists();
   if (pickedLists.length > 0) {
-    return { records: pickedLists.flatMap((item) => emailsFor(item)), kind: 'lists', lists: pickedLists };
+    const range = badDateRange();
+    return { records: pickedLists.flatMap((item) => emailsFor(item).filter((record) => inBadDateRange(record, item, range))), kind: 'lists', lists: pickedLists };
   }
   const selected = emailsFor(list).filter((email) => selectedRecordIds.has(email.id));
   if (selected.length > 0) return { records: selected, kind: 'selected' };
@@ -2254,7 +2458,8 @@ function renderChangedFilterMenu(emails) {
     if (history.length === 0) never += 1;
     new Set(history.map((change) => change.field)).forEach((field) => { counts[field] = (counts[field] || 0) + 1; });
   });
-  const addOption = (key, label, count) => {
+  const addOption = (key, label, count, parent = menu) => {
+    const opposite = key.startsWith('not:') ? key.slice(4) : `not:${key}`;
     const item = document.createElement('label');
     item.className = 'menu-check';
     const box = document.createElement('input');
@@ -2266,6 +2471,7 @@ function renderChangedFilterMenu(emails) {
         if (box.checked) changedFilter.add('never');
       } else {
         changedFilter.delete('never');
+        changedFilter.delete(opposite);
         if (box.checked) changedFilter.add(key);
         else changedFilter.delete(key);
       }
@@ -2278,9 +2484,15 @@ function renderChangedFilterMenu(emails) {
     badge.className = 'list-count';
     badge.textContent = String(count);
     item.append(box, text, badge);
-    menu.appendChild(item);
+    parent.appendChild(item);
   };
-  changedFilterOptions.forEach(([key, label]) => addOption(key, label, counts[key] || 0));
+  // One line per field: "changed" on the left, "not changed" on the right.
+  changedFilterOptions.forEach(([key, label]) => {
+    const row = Object.assign(document.createElement('div'), { className: 'changed-row' });
+    addOption(key, label.replace(' changed', ''), counts[key] || 0, row);
+    addOption(`not:${key}`, 'Not', emails.length - (counts[key] || 0), row);
+    menu.appendChild(row);
+  });
   menu.appendChild(Object.assign(document.createElement('div'), { className: 'menu-divider' }));
   addOption('never', 'Never changed', never);
   const clear = document.createElement('button');
@@ -2295,7 +2507,12 @@ function renderChangedFilterMenu(emails) {
   });
   menu.appendChild(clear);
   const summary = byId('changedFilterSummary');
-  const names = [...changedFilter].map((key) => (key === 'never' ? 'Never changed' : (changedFilterOptions.find(([k]) => k === key) || [key, key])[1].replace(' changed', '')));
+  const names = [...changedFilter].map((key) => {
+    if (key === 'never') return 'Never changed';
+    const field = key.replace('not:', '');
+    const name = (changedFilterOptions.find(([k]) => k === field) || [field, field])[1].replace(' changed', '');
+    return key.startsWith('not:') ? `not ${name}` : name;
+  });
   summary.textContent = names.length === 0 ? 'Changed' : names.length <= 2 ? `Changed: ${names.join(', ')}` : `Changed: ${names.length} fields`;
   summary.classList.toggle('button-primary', names.length > 0);
 }

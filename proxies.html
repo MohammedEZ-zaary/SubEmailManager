@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Proxies</title>
+  <link rel="stylesheet" href="proxies.css">
+</head>
+<body>
+  <!-- The app loads this page into the Proxies section. Its behavior is in proxyManager.js. -->
+  <div id="proxyPage" class="px-page">
+
+    <div id="pxCards" class="px-cards"></div>
+
+    <div class="px-tabs" role="tablist" aria-label="Proxy pages">
+      <button class="px-tab" type="button" role="tab" data-tab="proxies">Proxies</button>
+      <button class="px-tab" type="button" role="tab" data-tab="replace">Replacement</button>
+      <button class="px-tab" type="button" role="tab" data-tab="pool">Spare pool &amp; settings</button>
+      <button class="px-tab" type="button" role="tab" data-tab="checks">Data checks</button>
+    </div>
+    <p id="pxMessage" class="ra-message" role="status"></p>
+
+    <!-- Proxies -->
+    <section class="panel px-panel" data-tab-panel="proxies">
+      <div class="panel-heading">
+        <div><h2>Proxies in use</h2><p id="pxTableHint" class="panel-hint"></p></div>
+        <div class="ra-head-tools">
+          <button id="pxCopyGood" class="button button-quiet px-copy px-copy-good" type="button" title="Copy the green proxies, IP only, one per line">Copy good proxies</button>
+          <button id="pxCopyMedium" class="button button-quiet px-copy px-copy-warn" type="button" title="Copy the yellow proxies, IP only, one per line">Copy medium proxies</button>
+          <button id="pxCopyBad" class="button button-quiet px-copy px-copy-bad" type="button" title="Copy the red proxies, IP only, one per line">Copy bad proxies</button>
+          <button id="pxSuggestFromTable" class="button button-primary" type="button">Suggest replacements</button>
+        </div>
+      </div>
+      <div class="px-toolbar px-filters">
+        <input id="pxSearch" class="px-search" type="search" placeholder="Search proxy, email, list or tag" aria-label="Search" autocomplete="off" spellcheck="false">
+        <select id="pxTag" class="px-select" aria-label="Tag"></select>
+        <label class="px-switch"><input id="pxOverused" type="checkbox"> Overused only</label>
+        <div id="pxStatus" class="px-chips" role="group" aria-label="Status">
+          <button class="px-chip" type="button" data-status="all" aria-pressed="true"><span class="px-chip-label">All</span><span class="px-chip-count"></span></button>
+          <button class="px-chip" type="button" data-status="failing" aria-pressed="false"><span class="px-chip-label">Failing</span><span class="px-chip-count"></span></button>
+          <button class="px-chip" type="button" data-status="bad" aria-pressed="false"><span class="px-chip-label">Bad</span><span class="px-chip-count"></span></button>
+          <button class="px-chip" type="button" data-status="banned" aria-pressed="false"><span class="px-chip-label">Banned</span><span class="px-chip-count"></span></button>
+          <button class="px-chip" type="button" data-status="ok" aria-pressed="false"><span class="px-chip-label">OK</span><span class="px-chip-count"></span></button>
+          <button class="px-chip" type="button" data-status="unknown" aria-pressed="false"><span class="px-chip-label">Not checked</span><span class="px-chip-count"></span></button>
+        </div>
+      </div>
+      <div class="ra-table-wrap px-table-wrap"><table class="ra-table px-table" id="pxTable"></table></div>
+      <div class="panel-actions"><button id="pxMore" class="button button-quiet" type="button" hidden>Show more</button></div>
+    </section>
+
+    <!-- Replacement -->
+    <section class="panel px-panel" data-tab-panel="replace" hidden>
+      <div class="panel-heading">
+        <div><h2>Replacement</h2><p class="panel-hint">Nothing changes until you press Apply. Every change is saved in the email's history and the last replacement can be undone.</p></div>
+        <div class="ra-head-tools">
+          <button id="pxSuggest" class="button button-quiet" type="button">Suggest replacements</button>
+          <button id="pxCancelPlan" class="button button-quiet" type="button" hidden>Cancel</button>
+          <button id="pxApply" class="button button-primary" type="button" hidden>Apply</button>
+        </div>
+      </div>
+      <p id="pxPlanIntro" class="ra-hint"></p>
+      <div id="pxPlanWarn" class="ra-warning" role="alert" hidden></div>
+      <div class="ra-table-wrap px-table-wrap" id="pxPlanWrap" hidden><table class="ra-table px-table" id="pxPlanTable"></table></div>
+      <datalist id="pxSpareList"></datalist>
+      <h3 class="ra-subtitle">Recent replacements</h3>
+      <div id="pxBatches"></div>
+    </section>
+
+    <!-- Spare pool & settings -->
+    <section class="panel px-panel" data-tab-panel="pool" hidden>
+      <div class="panel-heading">
+        <div><h2>Spare pool</h2><p class="panel-hint">Proxies kept ready to replace bad ones. A spare that is in use counts toward its limit.</p></div>
+        <div class="ra-head-tools">
+          <button id="pxCopyPool" class="button button-quiet" type="button">Copy pool</button>
+          <button id="pxClearPool" class="button button-quiet button-danger" type="button">Clear pool</button>
+        </div>
+      </div>
+      <div class="field">
+        <label for="pxPoolText">Add spare proxies <span class="ra-optional">(one per line: ip:port, ip;port or ip port)</span></label>
+        <textarea id="pxPoolText" rows="4" placeholder="192.168.0.10:8080&#10;192.168.0.11;8080" spellcheck="false"></textarea>
+      </div>
+      <div class="panel-actions"><button id="pxPoolAdd" class="button button-primary" type="button">Add to pool</button></div>
+      <div class="ra-table-wrap px-table-wrap"><table class="ra-table px-table" id="pxPoolTable"></table></div>
+
+      <h3 class="ra-subtitle">Settings</h3>
+      <div class="ra-form-grid">
+        <div class="field">
+          <label for="pxMax">Most emails on one proxy</label>
+          <input id="pxMax" type="number" min="1" max="1000" step="1">
+          <p class="ra-hint">Proxies above this are marked Overused, and a replacement never puts more emails than this on a spare (unless you type the proxy yourself and confirm).</p>
+        </div>
+        <div class="field">
+          <label for="pxFailAfter">Failing after (runs in a row)</label>
+          <input id="pxFailAfter" type="number" min="1" max="20" step="1">
+          <p class="ra-hint">A proxy is "Failing" after this many global checks in a row with Bad proxy. Failing proxies are the ones Suggest replacements picks.</p>
+        </div>
+      </div>
+      <label class="ra-notify"><input id="pxAutoPlan" type="checkbox"> Prepare a replacement plan automatically when I open the Replacement tab (it is still only applied when I press Apply)</label>
+    </section>
+
+    <!-- Data checks -->
+    <section class="panel px-panel" data-tab-panel="checks" hidden>
+      <div class="panel-heading">
+        <div><h2>Data checks</h2><p class="panel-hint">Problems in the proxy fields of your emails.</p></div>
+      </div>
+      <div id="pxChecks" class="px-checks"></div>
+    </section>
+
+  </div>
+</body>
+</html>
